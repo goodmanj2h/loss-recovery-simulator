@@ -35,6 +35,8 @@
     let unlockedPassphrase = '';
     let autoSyncTimer = null;
     let isSyncBusy = false;
+    let lastKnownRemoteUpdatedAt = '';
+    let lastAutoPullCheckAt = 0;
     let currentModalTab = 'cloud';
     let currentAuthMode = 'password';
 
@@ -213,6 +215,9 @@
                 pinUnlock: restored.pinUnlock || null,
                 bioUnlock: restored.bioUnlock || null
             };
+            if (persistedAuthState.lastSyncMeta && persistedAuthState.lastSyncMeta.remoteUpdatedAt) {
+                lastKnownRemoteUpdatedAt = String(persistedAuthState.lastSyncMeta.remoteUpdatedAt);
+            }
         }
         probeBiometricSupport().then(() => updateSyncUI());
         updateSyncUI();
@@ -392,60 +397,200 @@
         return 0;
     }
 
+    /** 종목·시나리오 항목에서 밀리초 단위 최종 수정 시각을 추출합니다 (정밀 LWW 기준). */
+    function getItemUpdatedMs(item) {
+        if (!item || typeof item !== 'object') return 0;
+        const ts = Number(item.updatedTs);
+        if (Number.isFinite(ts) && ts > 0) return ts;
+        const alt = Number(item.updatedAtMs);
+        if (Number.isFinite(alt) && alt > 0) return alt;
+        return parseTimestampForMerge(item.updatedAt || item.createdAt || item.savedAt);
+    }
+
+    /** 삭제 이력(Tombstone) 객체를 병합하고 90일 초과 항목은 정리합니다. */
+    function mergeTombstoneMaps(localMap, remoteMap) {
+        const merged = {};
+        const cutoffMs = Date.now() - 90 * 24 * 60 * 60 * 1000;
+        [remoteMap, localMap].forEach((src) => {
+            if (!src || typeof src !== 'object' || Array.isArray(src)) return;
+            Object.keys(src).forEach((k) => {
+                const ts = Number(src[k]);
+                if (!k || !Number.isFinite(ts) || ts <= cutoffMs) return;
+                const key = String(k);
+                merged[key] = Math.max(merged[key] || 0, ts);
+            });
+        });
+        return merged;
+    }
+
+    /** 내용 비교용 정규화 다이제스트 생성 (savedAt 등 일시적 시각 필드 제외로 불필요한 재업로드 방지) */
+    function stableVaultDigest(vaultObj) {
+        const v = vaultObj && typeof vaultObj === 'object' ? vaultObj : {};
+        const normSession = v.lastSession && typeof v.lastSession === 'object'
+            ? Object.assign({}, v.lastSession, { savedAt: '' })
+            : null;
+        return JSON.stringify({
+            stocks: Array.isArray(v.stocks) ? v.stocks : [],
+            scenarios: Array.isArray(v.scenarios) ? v.scenarios : [],
+            deletedStockIds: v.deletedStockIds || {},
+            deletedScenarioIds: v.deletedScenarioIds || {},
+            privacyMode: Boolean(v.privacyMode),
+            fxRate: Number(v.fxRate) || 1400,
+            fxDate: v.fxDate || '',
+            fxSource: v.fxSource || 'default',
+            fxProvider: v.fxProvider || '',
+            stockSortMode: v.stockSortMode || 'custom',
+            lastSession: normSession
+        });
+    }
+
     /**
-     * 두 기기의 금고 데이터(stocks, scenarios, 설정)를 데이터 유실 없이 스마트 양방향 병합합니다.
+     * 두 기기의 금고 데이터(stocks, scenarios, 삭제 이력, 설정)를
+     * "수정·편집을 나중에 한 기기 100% 우선(Last-Write-Wins)" 규칙으로 스마트 양방향 병합합니다.
      */
     function mergeVaultPayloads(localData, remoteData) {
         const loc = localData && typeof localData === 'object' ? localData : {};
         const rem = remoteData && typeof remoteData === 'object' ? remoteData : {};
+        const locVaultTs = Number(loc.vaultUpdatedAtMs) || 0;
+        const remVaultTs = Number(rem.vaultUpdatedAtMs) || 0;
+        const remoteNewerGlobal = remVaultTs > locVaultTs;
 
-        // 1) 보유 종목 병합: id 기준, 동일 id는 updatedAt 최신 우선 (동률 시 로컬 우선)
-        const stockMap = new Map();
+        // 1) 삭제 Tombstone 병합
+        const mergedDeletedStocks = mergeTombstoneMaps(loc.deletedStockIds, rem.deletedStockIds);
+        const mergedDeletedScenarios = mergeTombstoneMaps(loc.deletedScenarioIds, rem.deletedScenarioIds);
+
+        // 2) 보유 종목 병합: id 기준 최신 updatedTs 우선 + 삭제 시각이 더 최신이면 제외
         const localStocks = Array.isArray(loc.stocks) ? loc.stocks : [];
         const remoteStocks = Array.isArray(rem.stocks) ? rem.stocks : [];
+        const localStockMap = new Map();
+        const remoteStockMap = new Map();
+        localStocks.forEach((s) => { if (s && s.id) localStockMap.set(String(s.id), s); });
+        remoteStocks.forEach((s) => { if (s && s.id) remoteStockMap.set(String(s.id), s); });
 
-        remoteStocks.forEach((item) => {
-            if (item && item.id) stockMap.set(String(item.id), item);
+        // 순서 기준: 전역 수정 시각이 더 최신인 기기의 배열 순서를 우선 채택
+        const primaryStocks = remoteNewerGlobal ? remoteStocks : localStocks;
+        const secondaryStocks = remoteNewerGlobal ? localStocks : remoteStocks;
+        const orderedStockIds = [];
+        const seenStockIds = new Set();
+        [primaryStocks, secondaryStocks].forEach((arr) => {
+            arr.forEach((item) => {
+                if (!item || !item.id) return;
+                const k = String(item.id);
+                if (!seenStockIds.has(k)) {
+                    seenStockIds.add(k);
+                    orderedStockIds.push(k);
+                }
+            });
         });
-        localStocks.forEach((item) => {
-            if (!item || !item.id) return;
-            const key = String(item.id);
-            const prev = stockMap.get(key);
-            if (!prev) {
-                stockMap.set(key, item);
+
+        const mergedStocks = [];
+        orderedStockIds.forEach((idKey) => {
+            const locItem = localStockMap.get(idKey);
+            const remItem = remoteStockMap.get(idKey);
+            let winner = null;
+            if (locItem && remItem) {
+                const locTs = getItemUpdatedMs(locItem);
+                const remTs = getItemUpdatedMs(remItem);
+                winner = remTs > locTs ? remItem : locItem;
+            } else {
+                winner = locItem || remItem;
+            }
+            if (!winner) return;
+
+            const itemTs = getItemUpdatedMs(winner);
+            const delTs = mergedDeletedStocks[idKey] || 0;
+            if (delTs > itemTs) {
+                // 삭제가 마지막 수정보다 이후라면 삭제 유지
                 return;
             }
-            const locTs = parseTimestampForMerge(item.updatedAt);
-            const remTs = parseTimestampForMerge(prev.updatedAt);
-            // 로컬이 더 최신이거나 동률(0 포함)이면 로컬 항목 유지
-            stockMap.set(key, locTs >= remTs ? item : prev);
+            if (delTs > 0 && itemTs >= delTs) {
+                // 삭제 후 다시 편집/추가되었다면 부활 유지 및 tombstone 제거
+                delete mergedDeletedStocks[idKey];
+            }
+            mergedStocks.push(winner);
         });
 
-        // 2) 저장된 시나리오 병합: id 기준 합집합 (최대 30건)
-        const scenarioMap = new Map();
+        // 3) 저장된 시나리오 병합: 동일하게 최신 수정 시각 + 삭제 Tombstone 적용 (최대 30건)
         const localScenarios = Array.isArray(loc.scenarios) ? loc.scenarios : [];
         const remoteScenarios = Array.isArray(rem.scenarios) ? rem.scenarios : [];
-        localScenarios.forEach((s) => {
-            if (s && s.id) scenarioMap.set(String(s.id), s);
+        const localScenMap = new Map();
+        const remoteScenMap = new Map();
+        localScenarios.forEach((s) => { if (s && s.id) localScenMap.set(String(s.id), s); });
+        remoteScenarios.forEach((s) => { if (s && s.id) remoteScenMap.set(String(s.id), s); });
+
+        const primaryScens = remoteNewerGlobal ? remoteScenarios : localScenarios;
+        const secondaryScens = remoteNewerGlobal ? localScenarios : remoteScenarios;
+        const orderedScenIds = [];
+        const seenScenIds = new Set();
+        [primaryScens, secondaryScens].forEach((arr) => {
+            arr.forEach((s) => {
+                if (!s || !s.id) return;
+                const k = String(s.id);
+                if (!seenScenIds.has(k)) {
+                    seenScenIds.add(k);
+                    orderedScenIds.push(k);
+                }
+            });
         });
-        remoteScenarios.forEach((s) => {
-            if (s && s.id && !scenarioMap.has(String(s.id))) {
-                scenarioMap.set(String(s.id), s);
+
+        const mergedScenarios = [];
+        orderedScenIds.forEach((idKey) => {
+            const locItem = localScenMap.get(idKey);
+            const remItem = remoteScenMap.get(idKey);
+            let winner = null;
+            if (locItem && remItem) {
+                const locTs = getItemUpdatedMs(locItem);
+                const remTs = getItemUpdatedMs(remItem);
+                winner = remTs > locTs ? remItem : locItem;
+            } else {
+                winner = locItem || remItem;
             }
+            if (!winner) return;
+
+            const itemTs = getItemUpdatedMs(winner);
+            const delTs = mergedDeletedScenarios[idKey] || 0;
+            if (delTs > itemTs) return;
+            if (delTs > 0 && itemTs >= delTs) {
+                delete mergedDeletedScenarios[idKey];
+            }
+            mergedScenarios.push(winner);
         });
-        const mergedScenarios = Array.from(scenarioMap.values()).slice(0, 30);
+
+        const pickGlobal = (locVal, remVal, fallbackVal) => {
+            if (remoteNewerGlobal && remVal !== undefined && remVal !== null && remVal !== '') return remVal;
+            if (locVal !== undefined && locVal !== null && locVal !== '') return locVal;
+            if (remVal !== undefined && remVal !== null && remVal !== '') return remVal;
+            return fallbackVal;
+        };
+
+        const pickedPrivacy = remoteNewerGlobal
+            ? (typeof rem.privacyMode === 'boolean' ? rem.privacyMode : Boolean(loc.privacyMode))
+            : (typeof loc.privacyMode === 'boolean' ? loc.privacyMode : Boolean(rem.privacyMode));
+
+        const pickedFx = remoteNewerGlobal
+            ? (Number(rem.fxRate) > 0 ? Number(rem.fxRate) : (Number(loc.fxRate) > 0 ? Number(loc.fxRate) : 1400))
+            : (Number(loc.fxRate) > 0 ? Number(loc.fxRate) : (Number(rem.fxRate) > 0 ? Number(rem.fxRate) : 1400));
+
+        const locSessTs = getItemUpdatedMs(loc.lastSession);
+        const remSessTs = getItemUpdatedMs(rem.lastSession);
+        const pickedSession = (remoteNewerGlobal || remSessTs > locSessTs)
+            ? (rem.lastSession || loc.lastSession || null)
+            : (loc.lastSession || rem.lastSession || null);
 
         return {
             version: 2,
-            stocks: Array.from(stockMap.values()),
-            scenarios: mergedScenarios,
-            privacyMode: typeof loc.privacyMode === 'boolean' ? loc.privacyMode : Boolean(rem.privacyMode),
-            fxRate: Number(loc.fxRate) > 0 ? Number(loc.fxRate) : (Number(rem.fxRate) > 0 ? Number(rem.fxRate) : 1400),
-            fxDate: loc.fxDate || rem.fxDate || '',
-            fxSource: loc.fxSource || rem.fxSource || 'default',
-            fxProvider: loc.fxProvider || rem.fxProvider || '',
-            stockSortMode: loc.stockSortMode || rem.stockSortMode || 'custom',
-            lastSession: loc.lastSession || rem.lastSession || null
+            stocks: mergedStocks,
+            scenarios: mergedScenarios.slice(0, 30),
+            deletedStockIds: mergedDeletedStocks,
+            deletedScenarioIds: mergedDeletedScenarios,
+            vaultUpdatedAtMs: Math.max(locVaultTs, remVaultTs),
+            privacyMode: pickedPrivacy,
+            fxRate: pickedFx,
+            fxDate: pickGlobal(loc.fxDate, rem.fxDate, ''),
+            fxSource: pickGlobal(loc.fxSource, rem.fxSource, 'default'),
+            fxProvider: pickGlobal(loc.fxProvider, rem.fxProvider, ''),
+            stockSortMode: pickGlobal(loc.stockSortMode, rem.stockSortMode, 'custom'),
+            lastSession: pickedSession
         };
     }
 
@@ -654,6 +799,21 @@
         }
     }
 
+    /** 클라우드 DB에서 본인 암호화 금고의 수정 시각(updated_at)만 경량 조회합니다. */
+    async function pullCloudVaultMeta(sess) {
+        const rows = await supabaseFetch(
+            `/rest/v1/user_encrypted_vaults?user_id=eq.${encodeURIComponent(sess.user.id)}&select=updated_at`,
+            {
+                method: 'GET',
+                headers: {
+                    'Authorization': `Bearer ${sess.access_token}`
+                }
+            }
+        );
+        if (!Array.isArray(rows) || rows.length === 0) return null;
+        return rows[0];
+    }
+
     /** 클라우드 DB에서 본인 암호화 금고 조회 */
     async function pullCloudVault(sess) {
         const rows = await supabaseFetch(
@@ -693,10 +853,10 @@
 
     /**
      * 로그인된 계정으로 양방향 E2EE 동기화를 수행합니다.
-     * - 원격 금고가 있으면 복호화 후 로컬과 스마트 병합 -> 로컬 적용 -> 재암호화 업로드
-     * - 원격 금고가 아직 없으면 현재 로컬 금고를 암호화해 최초 업로드
+     * - 원격 금고가 있으면 복호화 후 "나중에 수정한 기기 우선(LWW)" 규칙으로 병합 -> 로컬 적용
+     * - skipPushIfUnchanged가 켜져 있고 원격과 내용이 완전히 동일하면 불필요한 업로드를 건너뜁니다.
      */
-    async function syncNow(passphrase, { uploadOnly = false, preserveActiveInputs = false } = {}) {
+    async function syncNow(passphrase, { uploadOnly = false, preserveActiveInputs = false, skipPushIfUnchanged = false } = {}) {
         if (isSyncBusy) return null;
         isSyncBusy = true;
         updateSyncUI();
@@ -704,7 +864,7 @@
         try {
             const pass = String(passphrase || unlockedPassphrase || '');
             if (pass.length < 4) {
-                throw new Error('금고 암호화 비밀번호(4자 이상)를 입력하세요.');
+                throw new Error('금고 암호화 비밀번호(또는 6자리 PIN)를 입력하세요.');
             }
             const sess = await ensureValidSession();
             const localVault = typeof window.__exportVaultForSync === 'function'
@@ -713,11 +873,14 @@
 
             let finalVault = localVault;
             let pulledCount = 0;
+            let remotePlain = null;
+            let remoteUpdatedAt = '';
 
             if (!uploadOnly) {
                 const remoteRow = await pullCloudVault(sess);
                 if (remoteRow && remoteRow.ciphertext) {
-                    const remotePlain = await decryptVaultPayload(remoteRow, pass);
+                    remoteUpdatedAt = String(remoteRow.updated_at || '');
+                    remotePlain = await decryptVaultPayload(remoteRow, pass);
                     finalVault = mergeVaultPayloads(localVault, remotePlain);
                     pulledCount = Array.isArray(remotePlain.stocks) ? remotePlain.stocks.length : 0;
                     if (typeof window.__applySyncedVault === 'function') {
@@ -726,11 +889,25 @@
                 }
             }
 
-            const savedRow = await pushCloudVault(sess, finalVault, pass);
+            const needPush = uploadOnly || !remotePlain || !skipPushIfUnchanged ||
+                (stableVaultDigest(finalVault) !== stableVaultDigest(remotePlain));
+
+            let savedUpdatedAt = remoteUpdatedAt || new Date().toISOString();
+            if (needPush) {
+                const savedRow = await pushCloudVault(sess, finalVault, pass);
+                if (savedRow && savedRow.updated_at) {
+                    savedUpdatedAt = String(savedRow.updated_at);
+                } else {
+                    savedUpdatedAt = new Date().toISOString();
+                }
+            }
+
             unlockedPassphrase = pass;
+            lastKnownRemoteUpdatedAt = savedUpdatedAt;
             setLastSyncMeta({
                 email: sess.user.email,
-                at: savedRow.updated_at || new Date().toISOString(),
+                at: savedUpdatedAt,
+                remoteUpdatedAt: savedUpdatedAt,
                 stockCount: Array.isArray(finalVault.stocks) ? finalVault.stocks.length : 0
             });
 
@@ -742,6 +919,40 @@
         } finally {
             isSyncBusy = false;
             updateSyncUI();
+        }
+    }
+
+    /** 입력 포커스 중이 아닐 때 다른 기기의 변경사항이 있으면 자동으로 내려받아 반영합니다. */
+    async function checkAndAutoPullIfChanged(reason = 'auto') {
+        if (typeof document === 'undefined' || typeof navigator === 'undefined') return;
+        if (navigator.onLine === false) return;
+        const cfg = getSupabaseConfig();
+        const sess = getStoredSession();
+        if (!cfg || !sess || !unlockedPassphrase || isSyncBusy) return;
+
+        const ae = document.activeElement;
+        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) {
+            return;
+        }
+
+        const now = Date.now();
+        if (reason === 'poll' && now - lastAutoPullCheckAt < 25000) return;
+        if (reason !== 'unlock' && now - lastAutoPullCheckAt < 8000) return;
+        lastAutoPullCheckAt = now;
+
+        try {
+            const validSess = await ensureValidSession();
+            const meta = await pullCloudVaultMeta(validSess);
+            const remoteAt = meta && meta.updated_at ? String(meta.updated_at) : '';
+            if (remoteAt && remoteAt !== lastKnownRemoteUpdatedAt) {
+                await syncNow(unlockedPassphrase, {
+                    uploadOnly: false,
+                    preserveActiveInputs: true,
+                    skipPushIfUnchanged: true
+                });
+            }
+        } catch (_err) {
+            // 백그라운드 자동 확인 중 일시적 네트워크 오류는 조용히 무시
         }
     }
 
@@ -761,12 +972,16 @@
                         return;
                     }
                 }
-                syncNow(unlockedPassphrase, { uploadOnly: false, preserveActiveInputs: true }).catch((err) => {
+                syncNow(unlockedPassphrase, {
+                    uploadOnly: false,
+                    preserveActiveInputs: true,
+                    skipPushIfUnchanged: true
+                }).catch((err) => {
                     console.warn('자동 클라우드 동기화 건너뜀:', err && err.message ? err.message : err);
                 });
             }, delayMs);
         };
-        scheduleDelaySync(1500);
+        scheduleDelaySync(1200);
     }
 
     /** 즉시 기기 간 암호화 이동: 암호화 코드(LRS1.xxxx) 생성 */
@@ -1398,11 +1613,15 @@
 
                 // 잠금 상태 vs 해제 완료 상태 UI 전환
                 const quickUnlockBox = document.getElementById('syncQuickUnlockBox');
+                const firstPinWrap = document.getElementById('syncFirstPinSetupWrap');
                 const unlockedActionsBox = document.getElementById('syncUnlockedActionsBox');
+                const unlockedBtnRow = document.getElementById('syncUnlockedBtnRow');
+                const lockNowBtn = document.getElementById('btnSyncLockNow');
                 const btnBioUnlock = document.getElementById('btnBioUnlockNow');
                 const bioUnlockLabelEl = document.getElementById('bioUnlockBtnLabel');
                 const pinUnlockWrap = document.getElementById('syncPinUnlockWrap');
                 const rawPassToggleRow = document.getElementById('syncRawPassToggleRow');
+                const rawPassToggleBtn = document.getElementById('syncRawPassToggleBtn');
                 const rawPassWrap = document.getElementById('syncRawPassWrap');
                 const bioStatusTextEl = document.getElementById('syncBioSetupStatus');
                 const btnToggleBio = document.getElementById('btnToggleBiometric');
@@ -1413,22 +1632,33 @@
                 const hasBio = isBioConfigured() && isBiometricSupportedOnDevice();
                 const hasPin = isPinConfigured();
                 const bioLabel = getBioLabel();
+                const isUnlocked = Boolean(unlockedPassphrase);
 
-                if (quickUnlockBox) quickUnlockBox.classList.toggle('hidden', Boolean(unlockedPassphrase));
-                if (unlockedActionsBox) unlockedActionsBox.classList.toggle('hidden', !Boolean(unlockedPassphrase));
+                if (quickUnlockBox) quickUnlockBox.classList.toggle('hidden', isUnlocked);
+                if (unlockedActionsBox) unlockedActionsBox.classList.toggle('hidden', !isUnlocked);
+                if (lockNowBtn) lockNowBtn.classList.toggle('hidden', !isUnlocked);
 
-                if (!unlockedPassphrase) {
+                if (!isUnlocked) {
+                    const hasAnyQuick = hasBio || hasPin;
                     if (btnBioUnlock) {
                         btnBioUnlock.classList.toggle('hidden', !hasBio);
-                        if (bioUnlockLabelEl) bioUnlockLabelEl.textContent = `${bioLabel}로 1초 잠금 해제 & 동기화`;
+                        if (bioUnlockLabelEl) bioUnlockLabelEl.textContent = `${bioLabel}로 1초 로그인 & 동기화`;
                     }
                     if (pinUnlockWrap) pinUnlockWrap.classList.toggle('hidden', !hasPin);
-                    const hasAnyQuick = hasBio || hasPin;
-                    if (rawPassToggleRow) rawPassToggleRow.classList.toggle('hidden', !hasAnyQuick);
-                    if (rawPassWrap) rawPassWrap.classList.toggle('hidden', hasAnyQuick && !rawPassBoxOpen);
+                    if (firstPinWrap) firstPinWrap.classList.toggle('hidden', hasAnyQuick);
+                    if (rawPassToggleRow) rawPassToggleRow.classList.remove('hidden');
+                    if (rawPassToggleBtn) {
+                        rawPassToggleBtn.textContent = hasAnyQuick
+                            ? (rawPassBoxOpen ? '기존 금고 비밀번호 입력 접기 ▲' : '원본 금고 비밀번호로 직접 열기 ▾')
+                            : (rawPassBoxOpen ? '기존 금고 비밀번호 입력 접기 ▲' : '기존에 쓰던 긴 금고 비밀번호가 있으신가요? 직접 입력 ▾');
+                    }
+                    if (rawPassWrap) rawPassWrap.classList.toggle('hidden', !rawPassBoxOpen);
+                    if (unlockedBtnRow) unlockedBtnRow.classList.toggle('hidden', !rawPassBoxOpen);
                 } else {
-                    if (rawPassWrap) rawPassWrap.classList.remove('hidden');
+                    if (firstPinWrap) firstPinWrap.classList.add('hidden');
+                    if (rawPassWrap) rawPassWrap.classList.add('hidden');
                     if (rawPassToggleRow) rawPassToggleRow.classList.add('hidden');
+                    if (unlockedBtnRow) unlockedBtnRow.classList.remove('hidden');
                 }
 
                 if (bioRowEl) bioRowEl.classList.toggle('hidden', !isBiometricSupportedOnDevice());
@@ -1510,6 +1740,10 @@
         const keyEl = document.getElementById('supabaseAnonKeyInput');
         if (cfg && urlEl && !urlEl.value) urlEl.value = cfg.url;
         if (cfg && keyEl && !keyEl.value) keyEl.value = cfg.anonKey;
+
+        // 모달 열 때마다 고급 설정(Supabase Key)은 기본 접힘 상태로 정리
+        const cfgBox = document.getElementById('supabaseConfigBox');
+        if (cfgBox) cfgBox.classList.add('hidden');
 
         setModalNotice('', 'info');
         winRef.switchSyncModalTab(tab);
@@ -1647,7 +1881,7 @@
         }
     };
 
-    winRef.handleCloudLogout = function () {
+    winRef.handleLockVaultNow = function () {
         unlockedPassphrase = '';
         rawPassBoxOpen = false;
         if (pairingCountdownTimer) {
@@ -1656,9 +1890,57 @@
         }
         const pairBox = document.getElementById('syncPairOutputBox');
         if (pairBox) pairBox.classList.add('hidden');
+        updateSyncUI();
+        setModalNotice('금고를 잠갔습니다. 다음부터 Face ID / Touch ID 또는 6자리 PIN으로 바로 로그인할 수 있습니다.', 'info');
+    };
+
+    winRef.handleQuickFirstSetup = async function () {
+        const pinEl = document.getElementById('syncFirstPinInput');
+        const pin = String(pinEl?.value || '').replace(/\s+/g, '');
+        if (!/^\d{6}$/.test(pin)) {
+            setModalNotice('간편 잠금용 6자리 숫자 PIN을 입력해 주세요.', 'error');
+            return;
+        }
+        setModalNotice('6자리 PIN으로 암호화 설정 및 클라우드 동기화 중입니다...', 'info');
+        try {
+            const res = await syncNow(pin, { uploadOnly: false, skipPushIfUnchanged: true });
+            await setupQuickPin(pin);
+            if (pinEl) pinEl.value = '';
+            setModalNotice(
+                `간편 PIN 설정 및 자동 동기화 완료! (보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건) 이제 생체인증도 함께 등록하시면 1초 만에 열 수 있습니다.`,
+                'success'
+            );
+        } catch (err) {
+            const msg = String(err && err.message ? err.message : '');
+            if (msg.includes('일치하지') || msg.includes('올바르지')) {
+                rawPassBoxOpen = true;
+                updateSyncUI();
+                setModalNotice(
+                    '이 계정은 이전에 설정한 별도의 긴 금고 비밀번호로 암호화되어 있습니다. 아래 입력창에 기존 금고 비밀번호를 1회 입력해 연 뒤 6자리 PIN·생체인증을 등록해 주세요.',
+                    'error'
+                );
+                return;
+            }
+            setModalNotice(msg || '설정 중 오류가 발생했습니다.', 'error');
+        }
+    };
+
+    winRef.handleCloudLogout = function () {
+        if (!window.confirm('이 기기에서 계정 연결을 해제(로그아웃)할까요? 보안을 위해 잠그려면 [잠금] 버튼을 누르세요.')) {
+            return;
+        }
+        unlockedPassphrase = '';
+        rawPassBoxOpen = false;
+        lastKnownRemoteUpdatedAt = '';
+        if (pairingCountdownTimer) {
+            clearInterval(pairingCountdownTimer);
+            pairingCountdownTimer = null;
+        }
+        const pairBox = document.getElementById('syncPairOutputBox');
+        if (pairBox) pairBox.classList.add('hidden');
         saveStoredSession(null);
         updateSyncUI();
-        setModalNotice('안전하게 로그아웃했습니다. 기기에 저장된 로컬 데이터는 유지됩니다.', 'info');
+        setModalNotice('계정 연결이 해제되었습니다. 기기에 저장된 로컬 데이터는 유지됩니다.', 'info');
     };
 
     winRef.toggleSyncRawPassBox = function () {
@@ -1916,6 +2198,27 @@
                     if (pairClaimEl.value !== digits) pairClaimEl.value = digits;
                 });
             }
+            const firstPinEl = document.getElementById('syncFirstPinInput');
+            if (firstPinEl) {
+                firstPinEl.addEventListener('input', () => {
+                    const digits = firstPinEl.value.replace(/[^0-9]/g, '').slice(0, 6);
+                    if (firstPinEl.value !== digits) firstPinEl.value = digits;
+                });
+            }
+
+            // 다른 기기에서 수정한 내용을 자동으로 내려받기 위한 포커스·복귀·주기적 경량 체크
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    checkAndAutoPullIfChanged('visible');
+                }
+            });
+            window.addEventListener('focus', () => checkAndAutoPullIfChanged('focus'));
+            window.addEventListener('online', () => checkAndAutoPullIfChanged('online'));
+            setInterval(() => {
+                if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                    checkAndAutoPullIfChanged('poll');
+                }
+            }, 30000);
         });
     }
 

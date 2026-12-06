@@ -44,6 +44,9 @@
         stocksReturnContext: 'manage', // 모달 닫기·저장 후 연동 컨텍스트
         vaultLoaded: false,       // 금고 초기 로드 완료 여부 (조기 덮어쓰기 방지)
         lastSession: null,        // 직전 작업 스냅샷
+        deletedStockIds: {},      // 삭제된 종목 이력 Tombstone ({ id: deletedAtMs })
+        deletedScenarioIds: {},   // 삭제된 시나리오 이력 Tombstone ({ id: deletedAtMs })
+        vaultUpdatedAtMs: 0,      // 전역 설정·정렬 순서 등 최종 수정 시각 (ms)
         fxRate: 1400,             // 전역 기준 USD/KRW 환율 (자동 조회 또는 사용자 설정)
         fxDate: '',               // 환율 기준 날짜 (YYYY-MM-DD)
         fxSource: 'default',      // 'live' | 'manual' | 'cached' | 'default'
@@ -1889,19 +1892,37 @@
         localStorage.setItem(WEB_CIPHER_KEY, JSON.stringify(payload));
     }
 
+    /** 삭제 이력(Tombstone) 객체를 정규화하고 90일 초과 기록을 정리합니다. */
+    function sanitizeTombstoneMap(rawMap) {
+        const clean = {};
+        if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return clean;
+        const cutoffMs = Date.now() - 90 * 24 * 60 * 60 * 1000;
+        Object.keys(rawMap).forEach((key) => {
+            const ts = Number(rawMap[key]);
+            if (key && Number.isFinite(ts) && ts > cutoffMs) {
+                clean[String(key)] = ts;
+            }
+        });
+        return clean;
+    }
+
     /** 기존 v1(배열)과 v2(통합 금고 객체) 데이터를 안전하게 파싱·마이그레이션합니다. */
     function parseVaultData(parsed) {
         if (Array.isArray(parsed)) {
-            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom', localAuthState: null };
+            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null, deletedStockIds: {}, deletedScenarioIds: {}, vaultUpdatedAtMs: 0, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom', localAuthState: null };
         }
         if (parsed && typeof parsed === 'object') {
             const savedFx = Number(parsed.fxRate);
+            const rawVaultTs = Number(parsed.vaultUpdatedAtMs);
             const validSortModes = ['custom', 'costDesc', 'costAsc', 'nameAsc', 'currency', 'recent'];
             return {
                 scenarios: Array.isArray(parsed.scenarios) ? parsed.scenarios : [],
                 stocks: Array.isArray(parsed.stocks) ? parsed.stocks : [],
                 privacyMode: Boolean(parsed.privacyMode),
                 lastSession: parsed.lastSession && typeof parsed.lastSession === 'object' ? parsed.lastSession : null,
+                deletedStockIds: sanitizeTombstoneMap(parsed.deletedStockIds),
+                deletedScenarioIds: sanitizeTombstoneMap(parsed.deletedScenarioIds),
+                vaultUpdatedAtMs: Number.isFinite(rawVaultTs) && rawVaultTs > 0 ? rawVaultTs : 0,
                 fxRate: Number.isFinite(savedFx) && savedFx >= 800 && savedFx <= 3000 ? roundFxRate(savedFx) : 1400,
                 fxDate: typeof parsed.fxDate === 'string' ? parsed.fxDate : '',
                 fxSource: typeof parsed.fxSource === 'string' ? parsed.fxSource : 'default',
@@ -1910,7 +1931,7 @@
                 localAuthState: parsed.localAuthState && typeof parsed.localAuthState === 'object' ? parsed.localAuthState : null
             };
         }
-        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom', localAuthState: null };
+        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null, deletedStockIds: {}, deletedScenarioIds: {}, vaultUpdatedAtMs: 0, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom', localAuthState: null };
     }
 
     /** 현재 시뮬레이터 + 목표 주가 수익 탭의 입력 스냅샷을 직렬화합니다. */
@@ -2064,6 +2085,9 @@
         state.stocks = vault.stocks;
         state.privacyMode = Boolean(vault.privacyMode);
         state.lastSession = vault.lastSession;
+        state.deletedStockIds = vault.deletedStockIds || {};
+        state.deletedScenarioIds = vault.deletedScenarioIds || {};
+        state.vaultUpdatedAtMs = Number(vault.vaultUpdatedAtMs) || 0;
         state.fxRate = vault.fxRate > 0 ? roundFxRate(vault.fxRate) : 1400;
         state.fxDate = vault.fxDate || '';
         state.fxSource = vault.fxSource || 'default';
@@ -2135,7 +2159,10 @@
             fxSource: state.fxSource,
             fxProvider: state.fxProvider,
             stockSortMode: state.stockSortMode,
-            lastSession: nextSession
+            lastSession: nextSession,
+            deletedStockIds: state.deletedStockIds || {},
+            deletedScenarioIds: state.deletedScenarioIds || {},
+            vaultUpdatedAtMs: state.vaultUpdatedAtMs || Date.now()
         };
         // 로그인 세션과 간편 잠금(PIN·생체인증) 메타데이터는 기기 로컬 암호화 금고에만 보관하고 클라우드 업로드에서는 제외합니다.
         if (!options.forCloud && state.localAuthState) {
@@ -2154,6 +2181,10 @@
 
     /** 시나리오·보유 종목·프라이버시 설정·최근 세션을 통합 금고 v2 JSON으로 암호화 저장합니다. */
     async function persistVault(includeSession = true, options = {}) {
+        // 원격 병합 반영이나 로컬 인증 메타 저장이 아닌 실제 사용자 편집일 때만 전역 수정 시각을 갱신
+        if (!options.skipCloudSync) {
+            state.vaultUpdatedAtMs = Date.now();
+        }
         const vaultObj = buildVaultPayload(includeSession);
         const json = JSON.stringify(vaultObj);
         const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
@@ -2194,9 +2225,27 @@
 
     /** 원격 클라우드 또는 암호화 코드/파일에서 병합된 금고 데이터를 앱 상태와 로컬 저장소에 반영 (입력 포커스 보호) */
     window.__applySyncedVault = async function (mergedVault, options = {}) {
+        const prevVaultTs = Number(state.vaultUpdatedAtMs) || 0;
         const safeVault = parseVaultData(mergedVault);
         state.stocks = safeVault.stocks;
         state.scenarios = safeVault.scenarios;
+        state.deletedStockIds = safeVault.deletedStockIds || {};
+        state.deletedScenarioIds = safeVault.deletedScenarioIds || {};
+        state.vaultUpdatedAtMs = Number(safeVault.vaultUpdatedAtMs) || prevVaultTs;
+
+        // 원격 변경 시각이 더 최신인 경우 정렬/프라이버시/환율 설정도 자동 동기화 반영
+        if (safeVault.vaultUpdatedAtMs > prevVaultTs) {
+            state.privacyMode = Boolean(safeVault.privacyMode);
+            if (safeVault.fxRate > 0) {
+                state.fxRate = roundFxRate(safeVault.fxRate);
+                state.fxDate = safeVault.fxDate || state.fxDate;
+                state.fxSource = safeVault.fxSource || state.fxSource;
+                state.fxProvider = safeVault.fxProvider || state.fxProvider;
+            }
+            if (typeof syncPrivacyUI === 'function') syncPrivacyUI();
+            if (typeof syncFxPanelsUI === 'function') syncFxPanelsUI();
+        }
+
         if (safeVault.stockSortMode) {
             state.stockSortMode = safeVault.stockSortMode;
             const sortSelectEl = document.getElementById('stockSortSelect');
@@ -2241,8 +2290,9 @@
 
     function createScenarioSnapshot(name, note) {
         const res = calculateCoreRecovery(state.capital, state.lossPct, state.feeEnabled, state.feePct);
+        const nowTs = Date.now();
         return {
-            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            id: `${nowTs}_${Math.random().toString(36).slice(2, 7)}`,
             name: (name || '').trim() || `시나리오 #${state.scenarios.length + 1}`,
             note: (note || '').trim(),
             currency: state.currency,
@@ -2252,7 +2302,8 @@
             feePct: state.feePct,
             remainingAmount: res.remainingAmount,
             requiredGainPct: Number(res.requiredGainPct.toFixed(2)),
-            createdAt: new Date().toLocaleDateString('ko-KR')
+            createdAt: new Date(nowTs).toLocaleDateString('ko-KR'),
+            updatedTs: nowTs
         };
     }
 
@@ -3985,10 +4036,12 @@
                     updatedAt: nowLabel,
                     updatedTs: nowTs
                 };
+                if (state.deletedStockIds) delete state.deletedStockIds[String(state.editingStockId)];
             }
         } else {
+            const newId = `stk_${nowTs}_${Math.random().toString(36).slice(2, 6)}`;
             state.stocks.unshift({
-                id: `stk_${nowTs}_${Math.random().toString(36).slice(2, 6)}`,
+                id: newId,
                 name,
                 ticker,
                 currency: state.stockFormCurrency,
@@ -4001,6 +4054,7 @@
                 updatedAt: nowLabel,
                 updatedTs: nowTs
             });
+            if (state.deletedStockIds) delete state.deletedStockIds[newId];
         }
 
         persistVault(true);
@@ -4056,6 +4110,9 @@
         }
         state.stocks = state.stocks.filter(s => s.id !== stockId);
         state.selectedStockIds = state.selectedStockIds.filter(id => id !== stockId);
+        // 다른 기기에서 부활하지 않도록 삭제 시각 Tombstone 기록
+        if (!state.deletedStockIds || typeof state.deletedStockIds !== 'object') state.deletedStockIds = {};
+        state.deletedStockIds[String(stockId)] = Date.now();
         if (state.editingStockId === stockId) window.resetStockForm();
         if (state.activeLoadedStockId === stockId) state.activeLoadedStockId = null;
         persistVault(true);
@@ -4958,8 +5015,9 @@
                                     ? Number((h.unitPrice * (1 - state.lossPct / 100)).toFixed(2))
                                     : Math.round(h.unitPrice * (1 - state.lossPct / 100)))
                                 : 0);
+                        const batchTs = Date.now();
                         state.stocks.unshift({
-                            id: `stk_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+                            id: `stk_${batchTs}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
                             name: (h.name || '').trim() || `보유종목 ${idx + 1}`,
                             currency: state.currency,
                             buyPrice: h.unitPrice,
@@ -4968,7 +5026,8 @@
                             targetPrice: 0,
                             buyFxRate: state.currency === 'USD' && state.simBuyFxRate > 0 ? roundFxRate(state.simBuyFxRate) : 0,
                             memo: '',
-                            updatedAt: nowLabel
+                            updatedAt: nowLabel,
+                            updatedTs: batchTs
                         });
                     });
                     persistVault(true);
@@ -5025,10 +5084,12 @@
 
         const activeStock = state.stocks.find(s => s.id === state.activeLoadedStockId);
         if (activeStock && confirm(`'${activeStock.name}' 종목의 평단가·수량을 물타기 결과로 즉시 업데이트할까요?`)) {
+            const nowTs = Date.now();
             activeStock.buyPrice = newAvg;
             activeStock.shares = totalShares;
             activeStock.curPrice = curPrice;
-            activeStock.updatedAt = new Date().toLocaleDateString('ko-KR');
+            activeStock.updatedAt = new Date(nowTs).toLocaleDateString('ko-KR');
+            activeStock.updatedTs = nowTs;
             persistVault(true);
             renderStocksUI();
             alert(`'${activeStock.name}' 정보가 업데이트되었습니다.`);
@@ -5195,6 +5256,8 @@
     };
 
     window.deleteScenarioItem = function (id) {
+        if (!state.deletedScenarioIds || typeof state.deletedScenarioIds !== 'object') state.deletedScenarioIds = {};
+        state.deletedScenarioIds[String(id)] = Date.now();
         state.scenarios = state.scenarios.filter(item => item.id !== id);
         persistScenarios();
         renderScenarioTable();
@@ -5227,6 +5290,11 @@
     window.clearAllScenarios = async function () {
         if (state.scenarios.length === 0) return;
         if (!confirm('저장된 시나리오 목록을 비울까요? (내 보유 종목 금고는 유지됩니다)')) return;
+        const delTs = Date.now();
+        if (!state.deletedScenarioIds || typeof state.deletedScenarioIds !== 'object') state.deletedScenarioIds = {};
+        state.scenarios.forEach((item) => {
+            if (item && item.id) state.deletedScenarioIds[String(item.id)] = delTs;
+        });
         state.scenarios = [];
         await persistVault(true);
         renderScenarioTable();
