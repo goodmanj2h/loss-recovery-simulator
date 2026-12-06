@@ -16,7 +16,7 @@
         currency: 'KRW',          // 'KRW' 또는 'USD'
         capitalMode: 'shares',    // 'shares' (기본: 평단가 × 수량) 또는 'direct' (원금 직접)
         holdings: [               // STEP 1 다중 종목 보유 내역 목록 (기본 1종목 빈 행)
-            { id: 1, name: '', unitPrice: 0, shares: 0 }
+            { id: 1, name: '', unitPrice: 0, shares: 0, curPrice: 0 }
         ],
         nextHoldingId: 2,         // 동적 종목 행 고유 ID 시퀀스
         unitPrice: 0,             // 단일 유효 종목 매수 평단가 (실험실·목표수익 연동용)
@@ -555,12 +555,121 @@
         });
     }
 
+    /** STEP 1 보유 종목에 입력된 실제 현재가를 기준으로 실시간 평가 손익을 계산합니다. */
+    function computeSimLiveValuation() {
+        if (state.capitalMode !== 'shares') {
+            return { hasLiveCurPrice: false, isProfitState: false, totalCost: state.capital, totalCurVal: 0, diffAmount: 0, returnPct: 0 };
+        }
+        const validRows = state.holdings.filter(h => h.unitPrice > 0 && h.shares > 0);
+        const hasLiveCurPrice = validRows.some(h => Number(h.curPrice) > 0);
+        if (!hasLiveCurPrice || validRows.length === 0) {
+            return { hasLiveCurPrice: false, isProfitState: false, totalCost: state.capital, totalCurVal: 0, diffAmount: 0, returnPct: 0 };
+        }
+        const totalCost = validRows.reduce((sum, h) => sum + (h.unitPrice * h.shares), 0);
+        const totalCurVal = validRows.reduce((sum, h) => {
+            const effCur = Number(h.curPrice) > 0 ? Number(h.curPrice) : h.unitPrice;
+            return sum + (effCur * h.shares);
+        }, 0);
+        const diffAmount = totalCurVal - totalCost;
+        const returnPct = totalCost > 0 ? (diffAmount / totalCost) * 100 : 0;
+        return {
+            hasLiveCurPrice: true,
+            isProfitState: diffAmount > 0 && state.lossPct === 0,
+            totalCost,
+            totalCurVal,
+            diffAmount,
+            returnPct
+        };
+    }
+
+    /** STEP 1 보유 종목의 현재 주가 입력값을 합산해 손실률(state.lossPct)에 즉시 반영합니다. */
+    function applyHoldingsCurPriceToLossPct() {
+        const validRows = state.holdings.filter(h => h.unitPrice > 0 && h.shares > 0);
+        const hasAnyCur = validRows.some(h => Number(h.curPrice) > 0);
+        if (!hasAnyCur || validRows.length === 0) {
+            state.lossPct = 0;
+            return;
+        }
+        const totalCost = validRows.reduce((sum, h) => sum + (h.unitPrice * h.shares), 0);
+        const totalCurVal = validRows.reduce((sum, h) => {
+            const effCur = Number(h.curPrice) > 0 ? Number(h.curPrice) : h.unitPrice;
+            return sum + (effCur * h.shares);
+        }, 0);
+        state.lossPct = (totalCost > 0 && totalCurVal < totalCost)
+            ? Number(clamp(((totalCost - totalCurVal) / totalCost) * 100, 0, 99.9).toFixed(2))
+            : 0;
+    }
+
+    /** STEP 1 단일 종목 현재 주가 박스(#simCurPriceBox) · 등락 배지 · 금고 저장 버튼 UI를 동기화합니다. */
+    function syncSimCurPriceUI(activeSource = 'all') {
+        const boxEl = document.getElementById('simCurPriceBox');
+        const inputEl = document.getElementById('simCurPriceInput');
+        const suffixEl = document.getElementById('simCurPriceUnitSuffix');
+        const badgeEl = document.getElementById('simCurDiffBadge');
+        const syncBtnEl = document.getElementById('btnSyncSimCurPriceToStock');
+        if (suffixEl) suffixEl.textContent = state.currency === 'USD' ? 'USD' : '원';
+
+        const isSingle = state.holdings.length <= 1;
+        if (boxEl) boxEl.classList.toggle('hidden', !isSingle);
+        if (!isSingle) return;
+
+        const h = state.holdings[0] || { unitPrice: 0, shares: 0, curPrice: 0 };
+        const explicitCur = Number(h.curPrice) || 0;
+        let effCur = explicitCur;
+
+        if (activeSource !== 'simCurPrice' && inputEl) {
+            if (explicitCur > 0) {
+                inputEl.value = formatInputAmountOrEmpty(explicitCur);
+            } else if (h.unitPrice > 0 && state.lossPct > 0) {
+                effCur = state.currency === 'USD'
+                    ? Number((h.unitPrice * (1 - state.lossPct / 100)).toFixed(2))
+                    : Math.max(1, Math.round(h.unitPrice * (1 - state.lossPct / 100)));
+                inputEl.value = formatInputAmountOrEmpty(effCur);
+            } else {
+                inputEl.value = '';
+            }
+        } else if (inputEl) {
+            effCur = Math.max(0, parseCleanNumber(inputEl.value, 0));
+        }
+
+        if (badgeEl) {
+            if (h.unitPrice > 0 && effCur > 0) {
+                const pct = ((effCur - h.unitPrice) / h.unitPrice) * 100;
+                badgeEl.textContent = pct >= 0
+                    ? `평단 대비 +${pct.toFixed(1)}% 수익 중`
+                    : `평단 대비 ${pct.toFixed(1)}% 손실`;
+                badgeEl.className = `text-[11px] font-bold ${pct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+            } else {
+                badgeEl.textContent = '';
+                badgeEl.className = 'text-[11px] font-bold text-slate-500';
+            }
+        }
+
+        if (syncBtnEl) {
+            const hasActiveStock = Boolean(state.activeLoadedStockId && state.stocks.some(s => s.id === state.activeLoadedStockId));
+            const hasSyncableData = effCur > 0 || (state.currency === 'USD' && state.simBuyFxRate > 0);
+            syncBtnEl.classList.toggle('hidden', !(hasActiveStock && hasSyncableData));
+        }
+    }
+
     /**
      * 메인 시뮬레이터 화면 전체를 갱신합니다.
      * @param {string} activeSource - 현재 사용자가 타이핑 중인 입력창 ID (커서 튐 방지용)
      */
     function updateSimulatorUI(activeSource = 'all') {
+        // STEP 2 손실 입력을 직접 조작했을 때 단일 종목 현재가도 손실률에 맞춰 역산 동기화
+        const step2Sources = ['inputLossPct', 'lossRangeSlider', 'quickChip', 'inputLossAmount', 'inputCurrentValue'];
+        if (step2Sources.includes(activeSource) && state.capitalMode === 'shares' && state.holdings.length === 1 && state.holdings[0].unitPrice > 0) {
+            const h0 = state.holdings[0];
+            h0.curPrice = state.lossPct > 0
+                ? (state.currency === 'USD'
+                    ? Number((h0.unitPrice * (1 - state.lossPct / 100)).toFixed(2))
+                    : Math.max(1, Math.round(h0.unitPrice * (1 - state.lossPct / 100))))
+                : 0;
+        }
+
         const res = calculateCoreRecovery(state.capital, state.lossPct, state.feeEnabled, state.feePct);
+        const liveVal = computeSimLiveValuation();
 
         // 1) 입력창 값 동기화 (현재 입력 중인 창은 덮어쓰지 않음)
         const elCap = document.getElementById('inputCapital');
@@ -582,7 +691,9 @@
             elLossAmt.value = res.lostAmount > 0 ? formatInputAmount(res.lostAmount) : '';
         }
         if (activeSource !== 'inputCurrentValue' && elCurVal) {
-            elCurVal.value = res.capital > 0 ? formatInputAmount(res.remainingAmount) : '';
+            elCurVal.value = liveVal.isProfitState
+                ? formatInputAmount(liveVal.totalCurVal)
+                : (res.capital > 0 ? formatInputAmount(res.remainingAmount) : '');
         }
 
         // 읽기 쉬운 금액 보조 표시 (만 단위 미만까지 정밀 한글 변환)
@@ -592,8 +703,9 @@
         document.getElementById('lossAmountReadable').textContent = res.lostAmount > 0
             ? formatReadableInputValue(res.lostAmount, 'money')
             : formatMoney(0);
-        document.getElementById('currentValueReadable').textContent = res.remainingAmount > 0
-            ? formatReadableInputValue(res.remainingAmount, 'money')
+        const curValForReadable = liveVal.isProfitState ? liveVal.totalCurVal : res.remainingAmount;
+        document.getElementById('currentValueReadable').textContent = curValForReadable > 0
+            ? formatReadableInputValue(curValForReadable, 'money')
             : formatMoney(0);
 
         // 빠른 손실률 칩 하이라이트
@@ -606,14 +718,8 @@
             }
         });
 
-        // 2) 다크 슬레이트 결과 대시보드 갱신
-        const risk = res.capital <= 0 && res.lossPct <= 0
-            ? { label: '입력 대기', badgeDark: 'bg-slate-700/80 text-slate-300 border-slate-600' }
-            : getRiskInfo(res.lossPct);
+        // 2) 다크 슬레이트 결과 대시보드 갱신 (현재가가 평단 이상인 수익 상태일 때는 평가 수익 모드로 전환)
         const riskBadge = document.getElementById('resRiskBadge');
-        riskBadge.textContent = risk.label;
-        riskBadge.className = `px-2.5 py-0.5 rounded-full text-xs font-bold border ${risk.badgeDark}`;
-
         const feeBadge = document.getElementById('resFeeBadge');
         if (state.feeEnabled) {
             feeBadge.classList.remove('hidden');
@@ -621,30 +727,89 @@
             feeBadge.classList.add('hidden');
         }
 
-        document.getElementById('resRequiredPct').textContent =
-            `+${res.requiredGainPct.toLocaleString('ko-KR', { minimumFractionDigits: res.requiredGainPct >= 100 ? 1 : 2, maximumFractionDigits: 2 })}%`;
-        document.getElementById('resMultiplier').textContent = `(${res.multiplier.toFixed(2)}배 필요)`;
-        document.getElementById('resRequiredAmount').textContent = `+${formatMoney(res.requiredGainAmount)}`;
-        document.getElementById('resAsymmetryGap').textContent =
-            `비대칭 격차: +${res.asymmetryGap.toFixed(2)}%p 추가 상승 필요`;
+        const heroSubEl = document.getElementById('resHeroSubtitle');
+        const elReqPct = document.getElementById('resRequiredPct');
+        const elMult = document.getElementById('resMultiplier');
+        const rightLabelEl = document.getElementById('resRightBoxLabel');
+        const elReqAmt = document.getElementById('resRequiredAmount');
+        const elGap = document.getElementById('resAsymmetryGap');
+        const remLabelEl = document.getElementById('resRemainingLabel');
+        const elRem = document.getElementById('resRemaining');
+        const lostLabelEl = document.getElementById('resLostLabel');
+        const elLost = document.getElementById('resLost');
+        const chartLabelEl = document.getElementById('chartPointLabel');
 
-        document.getElementById('resRemaining').textContent = formatMoney(res.remainingAmount);
-        document.getElementById('resLost').textContent = `-${formatMoney(res.lostAmount)}`;
-        document.getElementById('resYears10').textContent = `${res.years10.toFixed(1)}년`;
-        document.getElementById('resYears20').textContent = `${res.years20.toFixed(1)}년`;
+        if (liveVal.isProfitState) {
+            riskBadge.textContent = '수익 구간 (본전 초과)';
+            riskBadge.className = 'px-2.5 py-0.5 rounded-full text-xs font-bold border bg-emerald-500/20 text-emerald-300 border-emerald-400/40';
+            if (heroSubEl) heroSubEl.textContent = '현재 주가 기준 원금 대비 평가 수익률';
+            elReqPct.textContent = `+${liveVal.returnPct.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+            elReqPct.className = 'fluid-hero-num font-black text-emerald-400 tracking-tight';
+            const multRatio = liveVal.totalCost > 0 ? (liveVal.totalCurVal / liveVal.totalCost) : 1;
+            elMult.textContent = `(원금의 ${multRatio.toFixed(2)}배)`;
+            if (rightLabelEl) rightLabelEl.textContent = '현재 평가 이익 금액';
+            elReqAmt.textContent = `+${formatMoney(liveVal.diffAmount)}`;
+            elGap.textContent = '원금 초과 달성 · 목표수익 탭에서 익절 전략 확인';
+            elGap.className = 'text-[11px] text-emerald-300 mt-1';
 
-        const remainPctText = (100 - res.lossPct).toFixed(1);
-        const lossPctText = res.lossPct.toFixed(1);
-        document.getElementById('resRemainRatioText').textContent = `${remainPctText}%`;
-        document.getElementById('resLossRatioText').textContent = `${lossPctText}%`;
-        document.getElementById('resGaugeRemain').style.width = `${100 - res.lossPct}%`;
-        document.getElementById('resGaugeLost').style.width = `${res.lossPct}%`;
+            if (remLabelEl) remLabelEl.textContent = '현재 평가 금액';
+            elRem.textContent = formatMoney(liveVal.totalCurVal);
+            if (lostLabelEl) lostLabelEl.textContent = '현재 평가 이익';
+            elLost.textContent = `+${formatMoney(liveVal.diffAmount)}`;
+            elLost.className = 'fluid-metric-num font-extrabold text-emerald-400 mt-0.5 break-keep';
+            document.getElementById('resYears10').textContent = '달성 완료';
+            document.getElementById('resYears20').textContent = '달성 완료';
 
-        document.getElementById('chartPointLabel').textContent =
-            `-${res.lossPct.toFixed(1)}% → +${res.requiredGainPct.toFixed(1)}%`;
+            document.getElementById('resRemainRatioText').textContent = '100.0%';
+            document.getElementById('resLossRatioText').textContent = '0.0%';
+            document.getElementById('resGaugeRemain').style.width = '100%';
+            document.getElementById('resGaugeLost').style.width = '0%';
+            if (chartLabelEl) {
+                chartLabelEl.textContent = `+${liveVal.returnPct.toFixed(1)}% 수익 중`;
+                chartLabelEl.className = 'text-[11px] font-bold text-emerald-600';
+            }
+        } else {
+            const risk = res.capital <= 0 && res.lossPct <= 0
+                ? { label: '입력 대기', badgeDark: 'bg-slate-700/80 text-slate-300 border-slate-600' }
+                : getRiskInfo(res.lossPct);
+            riskBadge.textContent = risk.label;
+            riskBadge.className = `px-2.5 py-0.5 rounded-full text-xs font-bold border ${risk.badgeDark}`;
+            if (heroSubEl) heroSubEl.textContent = '원금 본전을 회복하려면 남은 돈에서';
+            elReqPct.textContent =
+                `+${res.requiredGainPct.toLocaleString('ko-KR', { minimumFractionDigits: res.requiredGainPct >= 100 ? 1 : 2, maximumFractionDigits: 2 })}%`;
+            elReqPct.className = 'fluid-hero-num font-black text-amber-300 tracking-tight';
+            elMult.textContent = `(${res.multiplier.toFixed(2)}배 필요)`;
+            if (rightLabelEl) rightLabelEl.textContent = '복구해야 할 수익 금액';
+            elReqAmt.textContent = `+${formatMoney(res.requiredGainAmount)}`;
+            elGap.textContent = `비대칭 격차: +${res.asymmetryGap.toFixed(2)}%p 추가 상승 필요`;
+            elGap.className = 'text-[11px] text-rose-300 mt-1';
+
+            if (remLabelEl) remLabelEl.textContent = '남은 평가 금액';
+            elRem.textContent = formatMoney(res.remainingAmount);
+            if (lostLabelEl) lostLabelEl.textContent = '현재 손실 금액';
+            elLost.textContent = `-${formatMoney(res.lostAmount)}`;
+            elLost.className = 'fluid-metric-num font-extrabold text-rose-400 mt-0.5 break-keep';
+            document.getElementById('resYears10').textContent = `${res.years10.toFixed(1)}년`;
+            document.getElementById('resYears20').textContent = `${res.years20.toFixed(1)}년`;
+
+            const remainPctText = (100 - res.lossPct).toFixed(1);
+            const lossPctText = res.lossPct.toFixed(1);
+            document.getElementById('resRemainRatioText').textContent = `${remainPctText}%`;
+            document.getElementById('resLossRatioText').textContent = `${lossPctText}%`;
+            document.getElementById('resGaugeRemain').style.width = `${100 - res.lossPct}%`;
+            document.getElementById('resGaugeLost').style.width = `${res.lossPct}%`;
+
+            if (chartLabelEl) {
+                chartLabelEl.textContent = `-${res.lossPct.toFixed(1)}% → +${res.requiredGainPct.toFixed(1)}%`;
+                chartLabelEl.className = 'text-[11px] font-bold text-rose-600';
+            }
+        }
+
+        // STEP 1 단일 현재가 입력칸·배지·저장버튼 동기화
+        syncSimCurPriceUI(activeSource);
 
         // 3) USD 모드 전용: 원화 체감 환산 요약 줄 & 환율 변동 비교 카드 갱신
-        renderSimFxComparison(res);
+        renderSimFxComparison(res, liveVal);
 
         // 4) 실시간 차트 2종 갱신
         renderSimulatorCharts(res);
@@ -1438,7 +1603,8 @@
                 id: h.id,
                 name: String(h.name || ''),
                 unitPrice: Number(h.unitPrice) || 0,
-                shares: Number(h.shares) || 0
+                shares: Number(h.shares) || 0,
+                curPrice: Math.max(0, Number(h.curPrice) || 0)
             })),
             capital: state.capital,
             lossPct: state.lossPct,
@@ -1499,7 +1665,8 @@
                 id: Number(h.id) || (i + 1),
                 name: String(h.name || ''),
                 unitPrice: Math.max(0, Number(h.unitPrice) || 0),
-                shares: Math.max(0, Number(h.shares) || 0)
+                shares: Math.max(0, Number(h.shares) || 0),
+                curPrice: Math.max(0, Number(h.curPrice) || 0)
             }));
             const maxId = state.holdings.reduce((m, item) => Math.max(m, item.id), 0);
             state.nextHoldingId = Math.max(2, maxId + 1);
@@ -2068,10 +2235,13 @@
             if (state.capital >= 1000000) {
                 state.capital = Math.round(state.capital / fxFactor);
             }
-            // 보유 종목 리스트 각 평단가도 달러 단위로 환산
+            // 보유 종목 리스트 각 평단가·현재가도 달러 단위로 환산
             state.holdings.forEach(h => {
                 if (h.unitPrice >= 1000) {
                     h.unitPrice = Number((h.unitPrice / fxFactor).toFixed(2));
+                }
+                if (h.curPrice >= 1000) {
+                    h.curPrice = Number((h.curPrice / fxFactor).toFixed(2));
                 }
             });
         } else {
@@ -2088,16 +2258,20 @@
             if (state.capital > 0 && state.capital < 1000000) {
                 state.capital = Math.round(state.capital * fxFactor);
             }
-            // 보유 종목 리스트 각 평단가도 원화 단위로 환산
+            // 보유 종목 리스트 각 평단가·현재가도 원화 단위로 환산
             state.holdings.forEach(h => {
                 if (h.unitPrice > 0 && h.unitPrice < 1000) {
                     h.unitPrice = Math.round(h.unitPrice * fxFactor);
+                }
+                if (h.curPrice > 0 && h.curPrice < 1000) {
+                    h.curPrice = Math.round(h.curPrice * fxFactor);
                 }
             });
         }
 
         if (typeof syncFxPanelsUI === 'function') syncFxPanelsUI();
         renderHoldingsList();
+        syncSimCurPriceUI('currencySwitch');
         if (state.capitalMode === 'shares') {
             recalcCapitalFromHoldings('currencySwitch');
         } else {
@@ -2219,6 +2393,7 @@
                 `;
             }
 
+            const curValStr = formatInputAmountOrEmpty(Number(h.curPrice) || 0);
             return `
                 <div class="rounded-xl bg-slate-50/90 border border-slate-200 p-2.5 space-y-2" data-holding-id="${h.id}">
                     <div class="flex items-center justify-between gap-2">
@@ -2228,6 +2403,10 @@
                                 value="${escapeHTML(h.name || '')}" maxlength="24"
                                 class="w-full min-w-0 px-2 py-1 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder:text-slate-300"
                                 placeholder="${namePlaceholder}">
+                            <button type="button" onclick="window.openNpayForHoldingRow(${h.id})" title="Npay 증권에서 현재가 확인"
+                                class="px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 shrink-0 whitespace-nowrap transition-colors">
+                                Npay ↗
+                            </button>
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
                             <span id="holdingSubtotal-${h.id}" class="text-xs font-extrabold text-indigo-700">${formatMoney(subtotal)}</span>
@@ -2239,7 +2418,7 @@
                             </button>
                         </div>
                     </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <div>
                             <label for="holdingPrice-${h.id}" class="block text-[11px] font-bold text-slate-600 mb-0.5">매수 평단가</label>
                             <div class="relative">
@@ -2260,6 +2439,17 @@
                                     class="comma-num-input w-full pl-2.5 pr-7 py-2 text-xs font-black text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-semibold"
                                     placeholder="예: 1,000">
                                 <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">주</span>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="holdingCurPrice-${h.id}" class="block text-[11px] font-bold text-slate-600 mb-0.5">현재 주가 <span class="text-slate-400 font-normal">(선택)</span></label>
+                            <div class="relative">
+                                <input id="holdingCurPrice-${h.id}" data-holding-role="curPrice" data-holding-id="${h.id}"
+                                    data-readable="money"
+                                    type="text" inputmode="decimal" value="${curValStr}"
+                                    class="comma-num-input w-full pl-2.5 pr-8 py-2 text-xs font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder:text-slate-300 placeholder:font-normal"
+                                    placeholder="현재가">
+                                <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">${unitSuffix}</span>
                             </div>
                         </div>
                     </div>
@@ -2291,12 +2481,17 @@
                 const num = Math.max(0, parseCleanNumber(el.value, 0));
                 if (role === 'price') target.unitPrice = num;
                 if (role === 'shares') target.shares = num;
+                if (role === 'curPrice') target.curPrice = num;
+                if (role === 'curPrice' || state.holdings.some(item => Number(item.curPrice) > 0)) {
+                    applyHoldingsCurPriceToLossPct();
+                }
                 recalcCapitalFromHoldings(`holding_${role}`, id);
             });
 
             el.addEventListener('blur', () => {
                 if (role === 'price') el.value = formatInputAmountOrEmpty(target.unitPrice);
                 if (role === 'shares') el.value = formatCountOrEmpty(target.shares);
+                if (role === 'curPrice') el.value = formatInputAmountOrEmpty(target.curPrice);
             });
         });
 
@@ -2341,7 +2536,7 @@
     window.addHoldingRow = function () {
         if (state.holdings.length >= 15) return;
         const newId = state.nextHoldingId++;
-        state.holdings.push({ id: newId, name: '', unitPrice: 0, shares: 0 });
+        state.holdings.push({ id: newId, name: '', unitPrice: 0, shares: 0, curPrice: 0 });
         renderHoldingsList();
         recalcCapitalFromHoldings('holdingAdd');
         const nextFocusEl = document.getElementById(`holdingPrice-${newId}`);
@@ -2354,8 +2549,12 @@
             state.holdings[0].name = '';
             state.holdings[0].unitPrice = 0;
             state.holdings[0].shares = 0;
+            state.holdings[0].curPrice = 0;
+            state.activeLoadedStockId = null;
+            state.lossPct = 0;
         } else {
             state.holdings = state.holdings.filter(h => h.id !== id);
+            applyHoldingsCurPriceToLossPct();
         }
         renderHoldingsList();
         recalcCapitalFromHoldings('holdingRemove');
@@ -2402,9 +2601,12 @@
         if (hasMatchingUnitPrice) {
             document.getElementById('dcaOldPrice').value = formatInputAmountOrEmpty(state.unitPrice);
             document.getElementById('dcaOldShares').value = formatCountOrEmpty(state.shareCount);
-            const estCurPrice = state.currency === 'USD'
-                ? Number((state.unitPrice * (1 - res.lossPct / 100)).toFixed(2))
-                : Math.max(1, Math.round(state.unitPrice * (1 - res.lossPct / 100)));
+            const explicitCur = state.holdings.length === 1 ? (Number(state.holdings[0].curPrice) || 0) : 0;
+            const estCurPrice = explicitCur > 0
+                ? explicitCur
+                : (state.currency === 'USD'
+                    ? Number((state.unitPrice * (1 - res.lossPct / 100)).toFixed(2))
+                    : Math.max(1, Math.round(state.unitPrice * (1 - res.lossPct / 100))));
             document.getElementById('dcaCurPrice').value = formatInputAmountOrEmpty(estCurPrice);
         } else if (res.capital > 0) {
             document.getElementById('dcaOldPrice').value = formatInputAmount(10000);
@@ -2646,6 +2848,13 @@
                 taxBadgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/40';
                 taxBadgeEl.classList.toggle('hidden', !targetTaxEnabled);
             }
+        }
+
+        const syncProfitBtnEl = document.getElementById('btnSyncProfitCurPriceToStock');
+        if (syncProfitBtnEl) {
+            const hasActiveStock = Boolean(state.activeLoadedStockId && state.stocks.some(s => s.id === state.activeLoadedStockId));
+            const hasSyncable = curPrice > 0 || (state.currency === 'USD' && state.profitBuyFxRate > 0);
+            syncProfitBtnEl.classList.toggle('hidden', !(hasActiveStock && hasSyncable));
         }
 
         const heroSubtitleEl = document.getElementById('profitHeroSubtitle');
@@ -3066,7 +3275,10 @@
         if (hasMatchingUnitPrice) {
             document.getElementById('profitBuyPrice').value = formatInputAmountOrEmpty(state.unitPrice);
             document.getElementById('profitShares').value = formatCountOrEmpty(state.shareCount);
-            if (res.lossPct > 0) {
+            const explicitCur = state.holdings.length === 1 ? (Number(state.holdings[0].curPrice) || 0) : 0;
+            if (explicitCur > 0) {
+                document.getElementById('profitCurPrice').value = formatInputAmountOrEmpty(explicitCur);
+            } else if (res.lossPct > 0) {
                 const curEst = state.currency === 'USD'
                     ? Number((state.unitPrice * (1 - res.lossPct / 100)).toFixed(2))
                     : Math.max(1, Math.round(state.unitPrice * (1 - res.lossPct / 100)));
@@ -3087,6 +3299,11 @@
             } else {
                 document.getElementById('profitCurPrice').value = '';
             }
+        }
+        if (state.currency === 'USD' && state.simBuyFxRate > 0) {
+            state.profitBuyFxRate = state.simBuyFxRate;
+            const profitBuyFxEl = document.getElementById('profitBuyFxInput');
+            if (profitBuyFxEl) profitBuyFxEl.value = Math.round(state.simBuyFxRate).toLocaleString('ko-KR');
         }
         updateProfitSimulator('syncFromMain');
     };
@@ -3128,7 +3345,8 @@
             id: idx + 1,
             name: String(s.name || ''),
             unitPrice: Number(s.buyPrice) || 0,
-            shares: Number(s.shares) || 0
+            shares: Number(s.shares) || 0,
+            curPrice: Math.max(0, Number(s.curPrice) || 0)
         }));
         const totalCapital = holdings.reduce((sum, h) => sum + (h.unitPrice * h.shares), 0);
 
@@ -3619,6 +3837,61 @@
         openNpayUrl('https://m.stock.naver.com/');
     };
 
+    /** STEP 1 다중 종목 개별 행의 종목명/통화로 Npay 증권 시세를 바로 엽니다. */
+    window.openNpayForHoldingRow = function (holdingId) {
+        const row = state.holdings.find(h => h.id === Number(holdingId));
+        if (row && (row.name || '').trim()) {
+            const matchedStock = state.stocks.find(s => (s.name || '').trim() === row.name.trim());
+            if (matchedStock) {
+                openNpayUrl(buildNpayStockUrl(matchedStock));
+                return;
+            }
+            openNpayUrl(buildNpayStockUrl({ name: row.name, currency: state.currency }));
+            return;
+        }
+        openNpayUrl('https://m.stock.naver.com/');
+    };
+
+    /** 실전 손실복구·목표수익 화면에서 확인한 현재 주가와 매입 환율을 불러온 종목 금고에 원클릭 저장합니다. */
+    window.syncActiveStockCurPrice = function (source = 'simulator') {
+        const target = state.stocks.find(s => s.id === state.activeLoadedStockId);
+        if (!target) return;
+
+        let newCurPrice = 0;
+        if (source === 'profit') {
+            newCurPrice = Math.max(0, parseCleanNumber(document.getElementById('profitCurPrice')?.value, 0));
+            if (target.currency === 'USD' && state.currency === 'USD' && state.profitBuyFxRate > 0) {
+                target.buyFxRate = Math.round(state.profitBuyFxRate);
+            }
+        } else {
+            const simElVal = parseCleanNumber(document.getElementById('simCurPriceInput')?.value, 0);
+            const hCur = state.holdings.length === 1 ? (Number(state.holdings[0]?.curPrice) || 0) : 0;
+            newCurPrice = Math.max(0, simElVal > 0 ? simElVal : hCur);
+            if (target.currency === 'USD' && state.currency === 'USD' && state.simBuyFxRate > 0) {
+                target.buyFxRate = Math.round(state.simBuyFxRate);
+            }
+        }
+
+        if (newCurPrice > 0) {
+            target.curPrice = target.currency === 'USD' ? Number(newCurPrice.toFixed(2)) : Math.round(newCurPrice);
+        }
+        const nowTs = Date.now();
+        target.updatedAt = new Date(nowTs).toLocaleDateString('ko-KR');
+        target.updatedTs = nowTs;
+
+        persistVault(true);
+        renderStocksUI();
+
+        const btnId = source === 'profit' ? 'btnSyncProfitCurPriceToStock' : 'btnSyncSimCurPriceToStock';
+        const btn = document.getElementById(btnId);
+        if (btn) {
+            btn.textContent = '저장됨 ✓';
+            setTimeout(() => {
+                btn.textContent = '현재가 저장';
+            }, 1800);
+        }
+    };
+
     function getFilteredStocks() {
         const q = (state.stockSearchQuery || '').trim().toLowerCase();
         const filtered = state.stocks.filter(s => {
@@ -4081,7 +4354,7 @@
 
         state.holdings = payload.holdings;
         state.nextHoldingId = payload.holdings.length + 1;
-        state.lossPct = payload.hasAnyCurPrice ? Number(payload.lossPct.toFixed(2)) : state.lossPct;
+        state.lossPct = payload.hasAnyCurPrice ? Number(payload.lossPct.toFixed(2)) : 0;
         state.activeLoadedStockId = selectedList.length === 1 ? selectedList[0].id : null;
 
         renderHoldingsList();
@@ -4214,11 +4487,14 @@
                 if (confirm(`현재 STEP 1에 입력된 ${validRows.length}개 종목을 내 보유 종목 금고에 한 번에 저장할까요?`)) {
                     const nowLabel = new Date().toLocaleDateString('ko-KR');
                     validRows.forEach((h, idx) => {
-                        const estCur = state.lossPct > 0
-                            ? (state.currency === 'USD'
-                                ? Number((h.unitPrice * (1 - state.lossPct / 100)).toFixed(2))
-                                : Math.round(h.unitPrice * (1 - state.lossPct / 100)))
-                            : 0;
+                        const explicitCur = Number(h.curPrice) || 0;
+                        const estCur = explicitCur > 0
+                            ? (state.currency === 'USD' ? Number(explicitCur.toFixed(2)) : Math.round(explicitCur))
+                            : (state.lossPct > 0
+                                ? (state.currency === 'USD'
+                                    ? Number((h.unitPrice * (1 - state.lossPct / 100)).toFixed(2))
+                                    : Math.round(h.unitPrice * (1 - state.lossPct / 100)))
+                                : 0);
                         state.stocks.unshift({
                             id: `stk_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
                             name: (h.name || '').trim() || `보유종목 ${idx + 1}`,
@@ -4244,7 +4520,10 @@
                 document.getElementById('stockNameInput').value = first.name || '';
                 document.getElementById('stockBuyPriceInput').value = fmtP(first.unitPrice);
                 document.getElementById('stockSharesInput').value = formatCountOrEmpty(first.shares, 4);
-                if (state.lossPct > 0) {
+                const explicitCur = Number(first.curPrice) || 0;
+                if (explicitCur > 0) {
+                    document.getElementById('stockCurPriceInput').value = fmtP(explicitCur);
+                } else if (state.lossPct > 0) {
                     const estCur = first.unitPrice * (1 - state.lossPct / 100);
                     document.getElementById('stockCurPriceInput').value = fmtP(estCur);
                 }
@@ -4772,21 +5051,53 @@
     };
 
     /** 손실복구 탭의 원화 체감 요약 줄 & 환율 변동 시뮬레이션 비교 카드를 렌더링합니다. */
-    function renderSimFxComparison(res) {
+    function renderSimFxComparison(res, liveVal = null) {
         const krwLine = document.getElementById('resKrwSummaryLine');
         const compCard = document.getElementById('simFxComparisonCard');
         const isUsd = state.currency === 'USD';
         if (krwLine) krwLine.classList.toggle('hidden', !isUsd);
         if (!isUsd) return;
 
-        const fxAdj = calculateFxAdjustedRecovery(
-            res.capital,
-            res.lossPct,
-            state.simBuyFxRate,
-            state.simCurFxRate,
-            state.feeEnabled,
-            state.feePct
-        );
+        let fxAdj;
+        if (liveVal && liveVal.isProfitState) {
+            const activeFx = getActiveFxRate();
+            const effectiveBuyFx = state.simBuyFxRate > 0 ? state.simBuyFxRate : activeFx;
+            const effectiveCurFx = state.simCurFxRate > 0 ? state.simCurFxRate : activeFx;
+            const krwCapital = res.capital * effectiveBuyFx;
+            const usdRemain = liveVal.totalCurVal;
+            const krwRemain = usdRemain * effectiveCurFx;
+            const krwNetProfit = krwRemain - krwCapital;
+            const krwReturnPct = krwCapital > 0 ? (krwNetProfit / krwCapital) * 100 : 0;
+            const f = state.feeEnabled ? clamp(Number(state.feePct) || 0, 0, 20) / 100 : 0;
+            const denom = krwRemain * (1 - f);
+            const krwRequiredGainPct = (krwRemain > 0 && denom < krwCapital)
+                ? Math.max(0, (krwCapital / denom - 1) * 100)
+                : 0;
+            const krwRequiredAmount = Math.max(0, (f < 1 ? krwCapital / (1 - f) : krwCapital) - krwRemain);
+            fxAdj = {
+                effectiveBuyFx,
+                effectiveCurFx,
+                krwCapital,
+                krwRemain,
+                krwNetProfit,
+                krwLostAmount: Math.max(0, krwCapital - krwRemain),
+                krwReturnPct,
+                krwLossPct: krwReturnPct < 0 ? Math.min(99.9, -krwReturnPct) : 0,
+                krwRequiredGainPct,
+                krwRequiredAmount,
+                fxChangePct: effectiveBuyFx > 0 ? ((effectiveCurFx - effectiveBuyFx) / effectiveBuyFx) * 100 : 0,
+                fxImpactKrw: usdRemain * (effectiveCurFx - effectiveBuyFx)
+            };
+        } else {
+            fxAdj = calculateFxAdjustedRecovery(
+                res.capital,
+                res.lossPct,
+                state.simBuyFxRate,
+                state.simCurFxRate,
+                state.feeEnabled,
+                state.feePct
+            );
+        }
 
         if (krwLine) {
             const effBuyText = formatUnitPrice(fxAdj.effectiveBuyFx, 'KRW');
@@ -4811,6 +5122,9 @@
             const impactSign = fxAdj.fxImpactKrw >= 0 ? '+' : '-';
             const impactLabel = fxAdj.fxImpactKrw >= 0 ? '환차익 방어 효과' : '환차손 추가 부담';
             const impactColor = fxAdj.fxImpactKrw >= 0 ? 'text-emerald-700' : 'text-rose-600';
+            const usdLabel = (liveVal && liveVal.isProfitState)
+                ? `+${liveVal.returnPct.toFixed(1)}%`
+                : `-${res.lossPct.toFixed(1)}%`;
             compCard.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
                     <span class="text-slate-500">매수 환율 → 비교 환율</span>
@@ -4818,7 +5132,7 @@
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
                     <span class="text-slate-500">달러 기준 vs 원화 실질 손익</span>
-                    <span>달러 <strong>-${res.lossPct.toFixed(1)}%</strong> / 원화 <strong class="${fxAdj.krwReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${krwSign}${fxAdj.krwReturnPct.toFixed(1)}%</strong></span>
+                    <span>달러 <strong>${usdLabel}</strong> / 원화 <strong class="${fxAdj.krwReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${krwSign}${fxAdj.krwReturnPct.toFixed(1)}%</strong></span>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
                     <span class="text-slate-500">원화 본전 복구 필요 주가 상승</span>
@@ -4941,13 +5255,14 @@
         // 예시 값 한 번에 채우기 버튼 (통화별 1종목 대표 예시)
         document.getElementById('btnFillExample').addEventListener('click', () => {
             const firstId = state.holdings[0] ? state.holdings[0].id : 1;
+            state.activeLoadedStockId = null;
             if (state.currency === 'USD') {
-                state.holdings = [{ id: firstId, name: '', unitPrice: 100, shares: 500 }];
+                state.holdings = [{ id: firstId, name: '', unitPrice: 100, shares: 500, curPrice: 70 }];
                 state.unitPrice = 100;
                 state.shareCount = 500;
                 state.capital = 50000;
             } else {
-                state.holdings = [{ id: firstId, name: '', unitPrice: 100000, shares: 1000 }];
+                state.holdings = [{ id: firstId, name: '', unitPrice: 100000, shares: 1000, curPrice: 70000 }];
                 state.unitPrice = 100000;
                 state.shareCount = 1000;
                 state.capital = 100000000;
@@ -4961,7 +5276,8 @@
         // 원금 초기화 버튼 (깨끗한 1종목 빈 행으로 초기화 + 자동 세션 반영)
         document.getElementById('btnResetCapital').addEventListener('click', () => {
             const firstId = state.holdings[0] ? state.holdings[0].id : 1;
-            state.holdings = [{ id: firstId, name: '', unitPrice: 0, shares: 0 }];
+            state.holdings = [{ id: firstId, name: '', unitPrice: 0, shares: 0, curPrice: 0 }];
+            state.activeLoadedStockId = null;
             state.unitPrice = 0;
             state.shareCount = 0;
             state.capital = 0;
@@ -4969,11 +5285,33 @@
             state.simBuyFxRate = 0;
             const simBuyFxEl = document.getElementById('simBuyFxInput');
             if (simBuyFxEl) simBuyFxEl.value = '';
+            const simCurPriceEl = document.getElementById('simCurPriceInput');
+            if (simCurPriceEl) simCurPriceEl.value = '';
             renderHoldingsList();
             updateSharesSummaryOnly();
             updateSimulatorUI('reset');
             if (state.vaultLoaded) persistVault(true, { skipCloudSync: true });
         });
+
+        // STEP 1 단일 종목 현재 주가 입력 -> 손실률 · RECOVERY TARGET 실시간 자동 연동
+        const elSimCurPrice = document.getElementById('simCurPriceInput');
+        if (elSimCurPrice) {
+            elSimCurPrice.addEventListener('input', () => {
+                formatLiveCommaInput(elSimCurPrice);
+                const curVal = Math.max(0, parseCleanNumber(elSimCurPrice.value, 0));
+                if (state.holdings.length === 1 && state.holdings[0]) {
+                    state.holdings[0].curPrice = curVal;
+                }
+                applyHoldingsCurPriceToLossPct();
+                updateSimulatorUI('simCurPrice');
+            });
+            elSimCurPrice.addEventListener('blur', () => {
+                if (state.holdings.length === 1 && state.holdings[0]) {
+                    const c = Number(state.holdings[0].curPrice) || 0;
+                    if (c > 0) elSimCurPrice.value = formatInputAmountOrEmpty(c);
+                }
+            });
+        }
 
         // 손실률(%) 직접 입력
         const elLossPct = document.getElementById('inputLossPct');

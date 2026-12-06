@@ -225,7 +225,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.9</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v4.0</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -468,6 +468,31 @@
                             <!-- 종목별 평단가 × 수량 입력 리스트 (JS에서 동적 렌더링) -->
                             <div id="capitalHoldingsList" class="space-y-2"></div>
 
+                            <!-- 단일 종목 현재 주가 입력 + Npay 증권 시세 확인 + 금고 즉시 저장 (손실률·RECOVERY TARGET 자동 연동) -->
+                            <div id="simCurPriceBox" class="rounded-xl bg-slate-50/90 border border-slate-200 p-3 space-y-1.5">
+                                <div class="flex flex-wrap items-center justify-between gap-1.5">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <label for="simCurPriceInput" class="text-xs font-bold text-slate-700">현재 주가 <span class="text-[11px] font-normal text-slate-400">(손실률 자동 연동)</span></label>
+                                        <button type="button" onclick="window.openNpayForContext('simulator')" title="Npay 증권에서 실시간 현재 주가 확인하기"
+                                            class="px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 transition-colors whitespace-nowrap">
+                                            Npay 증권 ↗
+                                        </button>
+                                        <button id="btnSyncSimCurPriceToStock" type="button" onclick="window.syncActiveStockCurPrice('simulator')" title="입력한 현재 주가와 매입 환율을 내 종목 금고에 바로 반영"
+                                            class="hidden px-1.5 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 border border-amber-300 text-[10px] font-extrabold text-amber-900 transition-colors whitespace-nowrap">
+                                            현재가 저장
+                                        </button>
+                                    </div>
+                                    <span id="simCurDiffBadge" class="text-[11px] font-bold text-slate-500"></span>
+                                </div>
+                                <div class="relative">
+                                    <input id="simCurPriceInput" type="text" inputmode="decimal" value=""
+                                        data-readable="money"
+                                        placeholder="Npay 증권에서 확인한 현재 주가를 입력하면 손실률·복구 목표가 자동 계산됩니다"
+                                        class="comma-num-input w-full pl-3 pr-10 py-2 text-sm font-black text-slate-900 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all placeholder:text-slate-300 placeholder:font-medium">
+                                    <span id="simCurPriceUnitSuffix" class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">원</span>
+                                </div>
+                            </div>
+
                             <!-- 입력한 값으로 내 종목 추가 / 합산용 입력 칸 추가 버튼 -->
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <button type="button" id="btnSaveHoldingToStocks" onclick="window.saveCurrentToStock('simulator')"
@@ -686,7 +711,7 @@
                                     <span id="resRiskBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">주의 경보</span>
                                     <span id="resFeeBadge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/25 text-indigo-200 border border-indigo-400/40">세금·수수료 포함</span>
                                 </div>
-                                <div class="text-xs text-slate-400">원금 본전을 회복하려면 남은 돈에서</div>
+                                <div id="resHeroSubtitle" class="text-xs text-slate-400">원금 본전을 회복하려면 남은 돈에서</div>
                                 <div class="flex flex-wrap items-baseline gap-2.5 mt-1">
                                     <span id="resRequiredPct" class="fluid-hero-num font-black text-amber-300 tracking-tight">+42.86%</span>
                                     <span id="resMultiplier" class="text-sm font-bold text-slate-300">(1.43배 필요)</span>
@@ -694,7 +719,7 @@
                             </div>
 
                             <div class="w-full sm:w-auto sm:min-w-[180px] bg-slate-800/80 rounded-xl px-4 py-3 border border-slate-700/80 text-left sm:text-right">
-                                <div class="text-[11px] text-slate-400">복구해야 할 수익 금액</div>
+                                <div id="resRightBoxLabel" class="text-[11px] text-slate-400">복구해야 할 수익 금액</div>
                                 <div id="resRequiredAmount" class="text-xl sm:text-2xl font-black text-emerald-400 mt-0.5 tabular-nums">+3,000만 원</div>
                                 <div id="resAsymmetryGap" class="text-[11px] text-rose-300 mt-1">비대칭 격차: +12.86%p 추가 상승 필요</div>
                             </div>
@@ -703,11 +728,11 @@
                         <!-- 4칸 보조 지표 -->
                         <div class="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-3">
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
-                                <div class="text-[11px] text-slate-400">남은 평가 금액</div>
+                                <div id="resRemainingLabel" class="text-[11px] text-slate-400">남은 평가 금액</div>
                                 <div id="resRemaining" class="fluid-metric-num font-extrabold text-white mt-0.5 break-keep">7,000만 원</div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
-                                <div class="text-[11px] text-slate-400">현재 손실 금액</div>
+                                <div id="resLostLabel" class="text-[11px] text-slate-400">현재 손실 금액</div>
                                 <div id="resLost" class="fluid-metric-num font-extrabold text-rose-400 mt-0.5 break-keep">-3,000만 원</div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
@@ -893,11 +918,15 @@
 
                         <div>
                             <div class="flex items-center justify-between gap-2 mb-1">
-                                <div class="flex items-center gap-1.5">
+                                <div class="flex flex-wrap items-center gap-1.5">
                                     <label for="profitCurPrice" class="text-xs font-bold text-slate-700">현재 주가 <span class="text-[11px] font-normal text-slate-400">(선택 입력)</span></label>
                                     <button type="button" onclick="window.openNpayForContext('profit')" title="Npay 증권에서 현재 주가 확인하기"
-                                        class="px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 transition-colors">
+                                        class="px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 transition-colors whitespace-nowrap">
                                         Npay 증권 ↗
+                                    </button>
+                                    <button id="btnSyncProfitCurPriceToStock" type="button" onclick="window.syncActiveStockCurPrice('profit')" title="입력한 현재 주가와 매입 환율을 내 종목 금고에 바로 반영"
+                                        class="hidden px-1.5 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 border border-amber-300 text-[10px] font-extrabold text-amber-900 transition-colors whitespace-nowrap">
+                                        현재가 저장
                                     </button>
                                 </div>
                                 <span id="profitCurDiffReadable" class="text-[11px] font-semibold text-slate-500"></span>
