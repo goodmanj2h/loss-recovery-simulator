@@ -14,9 +14,13 @@
     // =========================================================================
     const state = {
         currency: 'KRW',          // 'KRW' 또는 'USD'
-        capitalMode: 'direct',    // 'direct' (원금 직접) 또는 'shares' (평단가 × 수량)
-        unitPrice: 0,             // 매수 평단가 (초기 빈 상태)
-        shareCount: 0,            // 보유 주식 수 (초기 빈 상태)
+        capitalMode: 'shares',    // 'shares' (기본: 평단가 × 수량) 또는 'direct' (원금 직접)
+        holdings: [               // STEP 1 다중 종목 보유 내역 목록 (기본 1종목 빈 행)
+            { id: 1, name: '', unitPrice: 0, shares: 0 }
+        ],
+        nextHoldingId: 2,         // 동적 종목 행 고유 ID 시퀀스
+        unitPrice: 0,             // 단일 유효 종목 매수 평단가 (실험실·목표수익 연동용)
+        shareCount: 0,            // 단일 유효 종목 보유 주식 수 (실험실·목표수익 연동용)
         capital: 0,               // 초기 투자 원금 (초기 빈 상태)
         lossPct: 0,               // 손실률 (%) 0 ~ 99.9
         feeEnabled: false,        // 매도 수수료·세금 반영 여부
@@ -1384,9 +1388,7 @@
             btnKrw.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all';
             document.getElementById('capitalUnitPrefix').textContent = '$';
             document.getElementById('capitalUnitSuffix').textContent = 'USD';
-            document.getElementById('unitPriceSuffix').textContent = 'USD';
             document.getElementById('inputCapital').placeholder = '예: 50,000';
-            document.getElementById('inputUnitPrice').placeholder = '예: 100';
             document.getElementById('inputLossAmount').placeholder = '예: 15,000';
             document.getElementById('inputCurrentValue').placeholder = '예: 35,000';
             if (state.unitPrice >= 1000) {
@@ -1395,14 +1397,18 @@
             if (state.capital >= 1000000) {
                 state.capital = Math.round(state.capital / 1400);
             }
+            // 보유 종목 리스트 각 평단가도 달러 단위로 환산
+            state.holdings.forEach(h => {
+                if (h.unitPrice >= 1000) {
+                    h.unitPrice = Number((h.unitPrice / 1400).toFixed(2));
+                }
+            });
         } else {
             btnKrw.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-slate-900 text-white shadow-sm transition-all';
             btnUsd.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all';
             document.getElementById('capitalUnitPrefix').textContent = '₩';
             document.getElementById('capitalUnitSuffix').textContent = '원';
-            document.getElementById('unitPriceSuffix').textContent = '원';
             document.getElementById('inputCapital').placeholder = '예: 100,000,000';
-            document.getElementById('inputUnitPrice').placeholder = '예: 85,000';
             document.getElementById('inputLossAmount').placeholder = '예: 30,000,000';
             document.getElementById('inputCurrentValue').placeholder = '예: 70,000,000';
             if (state.unitPrice > 0 && state.unitPrice < 1000) {
@@ -1411,12 +1417,18 @@
             if (state.capital > 0 && state.capital < 1000000) {
                 state.capital = Math.round(state.capital * 1400);
             }
+            // 보유 종목 리스트 각 평단가도 원화 단위로 환산
+            state.holdings.forEach(h => {
+                if (h.unitPrice > 0 && h.unitPrice < 1000) {
+                    h.unitPrice = Math.round(h.unitPrice * 1400);
+                }
+            });
         }
 
+        renderHoldingsList();
         if (state.capitalMode === 'shares') {
-            recalcCapitalFromShares('currencySwitch');
+            recalcCapitalFromHoldings('currencySwitch');
         } else {
-            document.getElementById('inputUnitPrice').value = formatInputAmountOrEmpty(state.unitPrice);
             updateSharesSummaryOnly();
         }
         document.querySelectorAll('.profit-unit-suffix').forEach(el => {
@@ -1439,38 +1451,213 @@
         renderScenarioTable();
     };
 
-    /** 평단가 × 보유 주식 수 요약 문구만 갱신합니다. */
+    /** STEP 1 여러 종목 평단가 × 수량 합산 요약 문구를 갱신합니다. */
     function updateSharesSummaryOnly() {
         const formulaEl = document.getElementById('sharesFormulaText');
         const totalEl = document.getElementById('sharesComputedTotal');
         if (!formulaEl || !totalEl) return;
-        const total = Math.max(0, state.unitPrice * state.shareCount);
-        if (state.unitPrice <= 0 || state.shareCount <= 0) {
+
+        const validRows = state.holdings.filter(h => h.unitPrice > 0 && h.shares > 0);
+        const total = state.holdings.reduce((sum, h) => sum + Math.max(0, h.unitPrice * h.shares), 0);
+
+        if (validRows.length === 0) {
             formulaEl.textContent = '평단가와 보유 주식 수를 입력하세요';
-            totalEl.textContent = formatMoney(total);
+            totalEl.textContent = formatMoney(0);
             return;
         }
-        const shareText = Number(state.shareCount).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
-        formulaEl.textContent = `${formatUnitPrice(state.unitPrice)} × ${shareText}주`;
+
+        if (validRows.length === 1) {
+            const h = validRows[0];
+            const shareText = Number(h.shares).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
+            const labelPrefix = h.name && h.name.trim() ? `[${h.name.trim()}] ` : '';
+            formulaEl.textContent = `${labelPrefix}${formatUnitPrice(h.unitPrice)} × ${shareText}주`;
+        } else {
+            formulaEl.textContent = `${validRows.length}개 종목 매수 금액 합산 (평단가 × 수량)`;
+        }
         totalEl.textContent = formatMoney(total);
     }
 
-    /** 매수 평단가와 보유 주식 수로 초기 투자 원금을 재계산해 시뮬레이터 전체에 반영합니다. */
-    function recalcCapitalFromShares(activeSource = 'sharesCalc') {
-        state.capital = Math.max(0, state.unitPrice * state.shareCount);
-        const elUnit = document.getElementById('inputUnitPrice');
-        const elShares = document.getElementById('inputShareCount');
-        if (activeSource !== 'inputUnitPrice' && elUnit) {
-            elUnit.value = formatInputAmountOrEmpty(state.unitPrice);
+    /** STEP 1 보유 종목 입력 카드 리스트를 렌더링하고 각 입력란 이벤트를 연결합니다. */
+    function renderHoldingsList() {
+        const container = document.getElementById('capitalHoldingsList');
+        const btnAdd = document.getElementById('btnAddHoldingRow');
+        if (!container) return;
+
+        const isMulti = state.holdings.length > 1;
+        const unitSuffix = state.currency === 'USD' ? 'USD' : '원';
+        const unitPlaceholder = state.currency === 'USD' ? '예: 100' : '예: 85,000';
+        const namePlaceholder = state.currency === 'USD' ? '종목명 (선택, 예: NVDA)' : '종목명 (선택, 예: 삼성전자)';
+
+        container.innerHTML = state.holdings.map((h, idx) => {
+            const subtotal = Math.max(0, h.unitPrice * h.shares);
+            const priceVal = formatInputAmountOrEmpty(h.unitPrice);
+            const shareVal = formatCountOrEmpty(h.shares);
+
+            if (!isMulti) {
+                return `
+                    <div class="grid grid-cols-2 gap-2.5" data-holding-id="${h.id}">
+                        <div>
+                            <label for="holdingPrice-${h.id}" class="block text-xs font-bold text-slate-700 mb-1">매수 평단가</label>
+                            <div class="relative">
+                                <input id="holdingPrice-${h.id}" data-holding-role="price" data-holding-id="${h.id}"
+                                    type="text" inputmode="decimal" value="${priceVal}"
+                                    class="comma-num-input w-full pl-3 pr-9 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
+                                    placeholder="${unitPlaceholder}">
+                                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">${unitSuffix}</span>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="holdingShares-${h.id}" class="block text-xs font-bold text-slate-700 mb-1">보유 주식 수</label>
+                            <div class="relative">
+                                <input id="holdingShares-${h.id}" data-holding-role="shares" data-holding-id="${h.id}"
+                                    type="text" inputmode="decimal" value="${shareVal}"
+                                    class="comma-num-input w-full pl-3 pr-8 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
+                                    placeholder="예: 1,000">
+                                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">주</span>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="rounded-xl bg-slate-50/90 border border-slate-200 p-2.5 space-y-2" data-holding-id="${h.id}">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                            <span class="px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-[10px] font-extrabold shrink-0">종목 ${idx + 1}</span>
+                            <input type="text" data-holding-role="name" data-holding-id="${h.id}"
+                                value="${escapeHTML(h.name || '')}" maxlength="24"
+                                class="w-full min-w-0 px-2 py-1 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder:text-slate-300"
+                                placeholder="${namePlaceholder}">
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <span id="holdingSubtotal-${h.id}" class="text-xs font-extrabold text-indigo-700">${formatMoney(subtotal)}</span>
+                            <button type="button" onclick="window.removeHoldingRow(${h.id})" title="이 종목 삭제" aria-label="종목 ${idx + 1} 삭제"
+                                class="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors">
+                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                                    <path d="M18 6L6 18M6 6l12 12" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label for="holdingPrice-${h.id}" class="block text-[11px] font-bold text-slate-600 mb-0.5">매수 평단가</label>
+                            <div class="relative">
+                                <input id="holdingPrice-${h.id}" data-holding-role="price" data-holding-id="${h.id}"
+                                    type="text" inputmode="decimal" value="${priceVal}"
+                                    class="comma-num-input w-full pl-2.5 pr-8 py-2 text-xs font-black text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-semibold"
+                                    placeholder="${unitPlaceholder}">
+                                <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">${unitSuffix}</span>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="holdingShares-${h.id}" class="block text-[11px] font-bold text-slate-600 mb-0.5">보유 주식 수</label>
+                            <div class="relative">
+                                <input id="holdingShares-${h.id}" data-holding-role="shares" data-holding-id="${h.id}"
+                                    type="text" inputmode="decimal" value="${shareVal}"
+                                    class="comma-num-input w-full pl-2.5 pr-7 py-2 text-xs font-black text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-semibold"
+                                    placeholder="예: 1,000">
+                                <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">주</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        // 동적 생성된 모든 입력란에 자동 전체 선택 + 실시간 쉼표 + 계산 리스너 연결
+        container.querySelectorAll('input').forEach((el) => {
+            bindAutoSelectToInput(el);
+            const role = el.dataset.holdingRole;
+            const id = Number(el.dataset.holdingId);
+            const target = state.holdings.find(item => item.id === id);
+            if (!target) return;
+
+            if (role === 'name') {
+                el.addEventListener('input', () => {
+                    target.name = el.value;
+                    updateSharesSummaryOnly();
+                });
+                return;
+            }
+
+            el.addEventListener('input', () => {
+                formatLiveCommaInput(el);
+                const num = Math.max(0, parseCleanNumber(el.value, 0));
+                if (role === 'price') target.unitPrice = num;
+                if (role === 'shares') target.shares = num;
+                recalcCapitalFromHoldings(`holding_${role}`, id);
+            });
+
+            el.addEventListener('blur', () => {
+                if (role === 'price') el.value = formatInputAmountOrEmpty(target.unitPrice);
+                if (role === 'shares') el.value = formatCountOrEmpty(target.shares);
+            });
+        });
+
+        // 최대 15종목 제한 표시
+        if (btnAdd) {
+            const isMaxed = state.holdings.length >= 15;
+            btnAdd.disabled = isMaxed;
+            btnAdd.classList.toggle('opacity-50', isMaxed);
+            btnAdd.classList.toggle('cursor-not-allowed', isMaxed);
         }
-        if (activeSource !== 'inputShareCount' && elShares) {
-            elShares.value = formatCountOrEmpty(state.shareCount);
+    }
+
+    /** 보유 종목 리스트 전체 합산으로 초기 투자 원금을 재계산해 시뮬레이터에 반영합니다. */
+    function recalcCapitalFromHoldings(activeSource = 'holdingsCalc', activeRowId = null) {
+        const total = state.holdings.reduce((sum, h) => sum + Math.max(0, h.unitPrice * h.shares), 0);
+        state.capital = total;
+
+        // 유효 종목이 정확히 1개일 때만 단일 종목 평단가·수량을 실험실·목표수익 연동용으로 동기화합니다.
+        const validRows = state.holdings.filter(h => h.unitPrice > 0 && h.shares > 0);
+        if (validRows.length === 1) {
+            state.unitPrice = validRows[0].unitPrice;
+            state.shareCount = validRows[0].shares;
+        } else {
+            state.unitPrice = 0;
+            state.shareCount = 0;
         }
+
+        // 여러 종목 표시 중이면 방금 수정한 행의 소계 텍스트만 즉시 갱신 (포커스 유지)
+        if (activeRowId !== null) {
+            const row = state.holdings.find(item => item.id === activeRowId);
+            const subEl = document.getElementById(`holdingSubtotal-${activeRowId}`);
+            if (row && subEl) {
+                subEl.textContent = formatMoney(Math.max(0, row.unitPrice * row.shares));
+            }
+        }
+
         updateSharesSummaryOnly();
         updateSimulatorUI(activeSource);
     }
 
-    /** STEP 1 원금 입력 모드 전환 ('direct' | 'shares') */
+    /** STEP 1 새 보유 종목 입력 행 추가 (최대 15종목) */
+    window.addHoldingRow = function () {
+        if (state.holdings.length >= 15) return;
+        const newId = state.nextHoldingId++;
+        state.holdings.push({ id: newId, name: '', unitPrice: 0, shares: 0 });
+        renderHoldingsList();
+        recalcCapitalFromHoldings('holdingAdd');
+        const nextFocusEl = document.getElementById(`holdingPrice-${newId}`);
+        if (nextFocusEl) nextFocusEl.focus();
+    };
+
+    /** STEP 1 보유 종목 행 삭제 (최소 1행 유지) */
+    window.removeHoldingRow = function (id) {
+        if (state.holdings.length <= 1) {
+            state.holdings[0].name = '';
+            state.holdings[0].unitPrice = 0;
+            state.holdings[0].shares = 0;
+        } else {
+            state.holdings = state.holdings.filter(h => h.id !== id);
+        }
+        renderHoldingsList();
+        recalcCapitalFromHoldings('holdingRemove');
+    };
+
+    /** STEP 1 원금 입력 모드 전환 ('shares' | 'direct') */
     window.setCapitalMode = function (mode) {
         state.capitalMode = mode;
         const btnDirect = document.getElementById('capModeDirectBtn');
@@ -1483,7 +1670,7 @@
             btnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all';
             boxShares.classList.remove('hidden');
             boxDirect.classList.add('hidden');
-            recalcCapitalFromShares('modeSwitch');
+            recalcCapitalFromHoldings('modeSwitch');
         } else {
             btnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all';
             btnShares.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all';
@@ -1551,15 +1738,14 @@
         const totalCost = buyPrice * shares;
         const curVal = curPrice * shares;
         if (totalCost > 0) {
+            const firstId = state.holdings[0] ? state.holdings[0].id : 1;
+            state.holdings = [{ id: firstId, name: '', unitPrice: buyPrice, shares }];
             state.capital = totalCost;
             state.unitPrice = buyPrice;
             state.shareCount = shares;
             state.lossPct = curVal < totalCost ? clamp(((totalCost - curVal) / totalCost) * 100, 0, 99.9) : 0;
-            const elUnit = document.getElementById('inputUnitPrice');
-            const elShares = document.getElementById('inputShareCount');
-            if (elUnit) elUnit.value = formatInputAmountOrEmpty(state.unitPrice);
-            if (elShares) elShares.value = formatCountOrEmpty(state.shareCount);
-            updateSharesSummaryOnly();
+            renderHoldingsList();
+            window.setCapitalMode('shares');
             window.switchMainTab('simulator');
         }
     };
@@ -2238,25 +2424,32 @@
     // 8. 이벤트 리스너 바인딩 & 초기화
     // =========================================================================
 
+    /** 단일 입력란에 포커스·클릭 시 기존 값을 자동 전체 선택하도록 바인딩합니다. */
+    function bindAutoSelectToInput(inputEl) {
+        if (!inputEl || inputEl.dataset.autoSelectBound === '1') return;
+        inputEl.dataset.autoSelectBound = '1';
+        let justFocused = false;
+        inputEl.addEventListener('focus', () => {
+            justFocused = true;
+            if (typeof inputEl.select === 'function') {
+                inputEl.select();
+            }
+        });
+        inputEl.addEventListener('mouseup', (e) => {
+            if (justFocused) {
+                e.preventDefault();
+                justFocused = false;
+            }
+        });
+        inputEl.addEventListener('blur', () => {
+            justFocused = false;
+        });
+    }
+
     /** 모든 숫자/금액 입력란 클릭·포커스 시 기존 값을 자동 전체 선택해 백스페이스 없이 바로 덮어쓸 수 있게 합니다. */
     function enableAutoSelectOnFocus() {
         document.querySelectorAll('input[type="text"], input[type="number"]').forEach((inputEl) => {
-            let justFocused = false;
-            inputEl.addEventListener('focus', () => {
-                justFocused = true;
-                if (typeof inputEl.select === 'function') {
-                    inputEl.select();
-                }
-            });
-            inputEl.addEventListener('mouseup', (e) => {
-                if (justFocused) {
-                    e.preventDefault();
-                    justFocused = false;
-                }
-            });
-            inputEl.addEventListener('blur', () => {
-                justFocused = false;
-            });
+            bindAutoSelectToInput(inputEl);
         });
     }
 
@@ -2271,7 +2464,7 @@
             });
         });
 
-        // 원금 입력 (콤마 포함 자유 입력)
+        // 원금 직접 입력 (콤마 포함 자유 입력)
         const elCap = document.getElementById('inputCapital');
         elCap.addEventListener('input', () => {
             state.capital = Math.max(0, parseCleanNumber(elCap.value, 0));
@@ -2281,52 +2474,35 @@
             elCap.value = formatInputAmountOrEmpty(state.capital);
         });
 
-        // 평단가 × 보유 주식 수 입력 이벤트
-        const elUnitPrice = document.getElementById('inputUnitPrice');
-        const elShareCount = document.getElementById('inputShareCount');
-
-        elUnitPrice.addEventListener('input', () => {
-            state.unitPrice = Math.max(0, parseCleanNumber(elUnitPrice.value, 0));
-            recalcCapitalFromShares('inputUnitPrice');
-        });
-        elUnitPrice.addEventListener('blur', () => {
-            elUnitPrice.value = formatInputAmountOrEmpty(state.unitPrice);
-        });
-
-        elShareCount.addEventListener('input', () => {
-            state.shareCount = Math.max(0, parseCleanNumber(elShareCount.value, 0));
-            recalcCapitalFromShares('inputShareCount');
-        });
-        elShareCount.addEventListener('blur', () => {
-            elShareCount.value = formatCountOrEmpty(state.shareCount);
-        });
-
-        // 예시 값 한 번에 채우기 버튼
+        // 예시 값 한 번에 채우기 버튼 (통화별 1종목 대표 예시)
         document.getElementById('btnFillExample').addEventListener('click', () => {
+            const firstId = state.holdings[0] ? state.holdings[0].id : 1;
             if (state.currency === 'USD') {
+                state.holdings = [{ id: firstId, name: '', unitPrice: 100, shares: 500 }];
                 state.unitPrice = 100;
                 state.shareCount = 500;
                 state.capital = 50000;
             } else {
+                state.holdings = [{ id: firstId, name: '', unitPrice: 100000, shares: 1000 }];
                 state.unitPrice = 100000;
                 state.shareCount = 1000;
                 state.capital = 100000000;
             }
             state.lossPct = 30;
-            elUnitPrice.value = formatInputAmountOrEmpty(state.unitPrice);
-            elShareCount.value = formatCountOrEmpty(state.shareCount);
+            renderHoldingsList();
             updateSharesSummaryOnly();
             updateSimulatorUI('fillExample');
         });
 
-        // 원금 초기화 버튼 (깨끗하게 빈 상태로 비움)
+        // 원금 초기화 버튼 (깨끗한 1종목 빈 행으로 초기화)
         document.getElementById('btnResetCapital').addEventListener('click', () => {
+            const firstId = state.holdings[0] ? state.holdings[0].id : 1;
+            state.holdings = [{ id: firstId, name: '', unitPrice: 0, shares: 0 }];
             state.unitPrice = 0;
             state.shareCount = 0;
             state.capital = 0;
             state.lossPct = 0;
-            elUnitPrice.value = '';
-            elShareCount.value = '';
+            renderHoldingsList();
             updateSharesSummaryOnly();
             updateSimulatorUI('reset');
         });
@@ -2494,6 +2670,8 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         renderQuickCapitalButtons();
+        renderHoldingsList();
+        updateSharesSummaryOnly();
         bindEvents();
         updateSimulatorUI('init');
         updateProfitSimulator('init');

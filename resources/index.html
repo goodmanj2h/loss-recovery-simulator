@@ -213,13 +213,13 @@
                             </div>
                             <div class="flex items-center gap-1.5">
                                 <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/80" role="group" aria-label="원금 입력 방식">
-                                    <button id="capModeDirectBtn" type="button" onclick="window.setCapitalMode('direct')"
-                                        class="px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all">
-                                        직접 입력
-                                    </button>
                                     <button id="capModeSharesBtn" type="button" onclick="window.setCapitalMode('shares')"
-                                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all">
+                                        class="px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all">
                                         평단가 × 수량
+                                    </button>
+                                    <button id="capModeDirectBtn" type="button" onclick="window.setCapitalMode('direct')"
+                                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all">
+                                        직접 입력
                                     </button>
                                 </div>
                                 <button type="button" id="btnFillExample"
@@ -233,8 +233,33 @@
                             </div>
                         </div>
 
-                        <!-- 방식 A: 원금 직접 입력 -->
-                        <div id="capitalDirectBox" class="space-y-3">
+                        <!-- 방식 A (기본): 평단가 × 보유 주식 수 자동 계산 (여러 종목 합산 지원) -->
+                        <div id="capitalSharesBox" class="space-y-2.5">
+                            <!-- 종목별 평단가 × 수량 입력 리스트 (JS에서 동적 렌더링) -->
+                            <div id="capitalHoldingsList" class="space-y-2"></div>
+
+                            <!-- 종목 추가 버튼 (투톤 SVG 플러스 아이콘) -->
+                            <button type="button" id="btnAddHoldingRow" onclick="window.addHoldingRow()"
+                                class="w-full py-2 px-3 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 hover:bg-indigo-50 text-xs font-bold text-indigo-700 flex items-center justify-center gap-1.5 transition-colors">
+                                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="9" class="fill-indigo-100 stroke-indigo-500" stroke-width="1.8" />
+                                    <path d="M12 8.5v7M8.5 12h7" class="stroke-indigo-700" stroke-width="2" stroke-linecap="round" />
+                                </svg>
+                                <span>종목 추가 (여러 종목 원금 합산)</span>
+                            </button>
+
+                            <!-- 계산식 및 산출 원금 요약 -->
+                            <div class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                                <div class="min-w-0">
+                                    <div class="text-[11px] font-bold text-indigo-700">자동 계산된 초기 원금</div>
+                                    <div id="sharesFormulaText" class="text-[11px] text-slate-600 mt-0.5 truncate">평단가와 보유 주식 수를 입력하세요</div>
+                                </div>
+                                <div id="sharesComputedTotal" class="text-base font-black text-indigo-800 text-right shrink-0">0원</div>
+                            </div>
+                        </div>
+
+                        <!-- 방식 B: 원금 직접 입력 -->
+                        <div id="capitalDirectBox" class="hidden space-y-3">
                             <div class="relative">
                                 <span id="capitalUnitPrefix" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">₩</span>
                                 <input id="inputCapital" type="text" inputmode="decimal" value=""
@@ -245,45 +270,12 @@
 
                             <!-- 빠른 원금 증감 버튼 (JS가 통화에 맞춰 자동 생성) -->
                             <div id="quickCapitalButtons" class="flex flex-wrap gap-1.5"></div>
-                        </div>
 
-                        <!-- 방식 B: 평단가 × 보유 주식 수 자동 계산 -->
-                        <div id="capitalSharesBox" class="hidden space-y-3">
-                            <div class="grid grid-cols-2 gap-2.5">
-                                <div>
-                                    <label for="inputUnitPrice" class="block text-xs font-bold text-slate-700 mb-1">매수 평단가</label>
-                                    <div class="relative">
-                                        <input id="inputUnitPrice" type="text" inputmode="decimal" value=""
-                                            class="comma-num-input w-full pl-3 pr-9 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
-                                            placeholder="예: 85,000">
-                                        <span id="unitPriceSuffix" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">원</span>
-                                    </div>
-                                </div>
-                                <div>
-                                    <label for="inputShareCount" class="block text-xs font-bold text-slate-700 mb-1">보유 주식 수</label>
-                                    <div class="relative">
-                                        <input id="inputShareCount" type="text" inputmode="decimal" value=""
-                                            class="comma-num-input w-full pl-3 pr-8 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
-                                            placeholder="예: 1,000">
-                                        <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">주</span>
-                                    </div>
-                                </div>
+                            <!-- 한글 단위 실시간 보조 표시 (직접 입력 모드 전용) -->
+                            <div class="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
+                                <span class="text-slate-500">읽기 쉬운 금액</span>
+                                <span id="capitalReadable" class="font-bold text-indigo-700">0원</span>
                             </div>
-
-                            <!-- 계산식 및 산출 원금 요약 -->
-                            <div class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                                <div>
-                                    <div class="text-[11px] font-bold text-indigo-700">자동 계산된 초기 원금</div>
-                                    <div id="sharesFormulaText" class="text-[11px] text-slate-600 mt-0.5">평단가와 보유 주식 수를 입력하세요</div>
-                                </div>
-                                <div id="sharesComputedTotal" class="text-base font-black text-indigo-800 text-right">0원</div>
-                            </div>
-                        </div>
-
-                        <!-- 한글 단위 실시간 보조 표시 -->
-                        <div class="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
-                            <span class="text-slate-500">읽기 쉬운 금액</span>
-                            <span id="capitalReadable" class="font-bold text-indigo-700">0원</span>
                         </div>
                     </div>
 
