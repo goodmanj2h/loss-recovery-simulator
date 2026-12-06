@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- [보안] Zero-Upload 정책: 사용자 입력 데이터 전송 0건 / 공개 USD-KRW 환율 API 2곳만 읽기 전용 화이트리스트 허용 -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src https://open.er-api.com https://api.frankfurter.app; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src https://open.er-api.com https://api.frankfurter.app https://*.supabase.co; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
     <!-- PWA & 모바일 홈 화면 설치 지원 -->
     <meta name="theme-color" content="#0f172a">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -135,6 +135,8 @@
             input[type="text"],
             input[type="number"],
             input[type="search"],
+            input[type="email"],
+            input[type="password"],
             select,
             textarea {
                 font-size: 16px !important;
@@ -158,15 +160,19 @@
             font-variant-numeric: tabular-nums;
         }
 
-        /* 상단 유틸리티 바: JS 동적 클래스 변경에도 모든 버튼 높이·한 줄 정렬 강제 유지 */
+        /* 상단 유틸리티 바: iOS Safari 세로모드 포함 어떤 폭에서도 100% 한 줄 고정 유지 */
         .header-util-bar button,
-        .header-util-bar [role="group"] {
-            flex-shrink: 0;
-            white-space: nowrap;
+        .header-util-bar [role="group"],
+        .header-util-bar span {
+            white-space: nowrap !important;
+            word-break: keep-all !important;
         }
         .header-util-bar > button,
         .header-util-bar > [role="group"] {
-            min-height: 32px;
+            flex: 0 0 auto !important;
+            width: max-content !important;
+            height: 32px !important;
+            min-height: 32px !important;
         }
         @media (max-width: 639px) {
             header .header-util-bar {
@@ -208,8 +214,11 @@
                 <img src="./icons/icon-192.png" alt="손실복구 시뮬레이터 아이콘"
                     class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl shadow-md border border-slate-200/80 object-cover shrink-0">
                 <div class="min-w-0">
-                    <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                    <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Upload 보안</p>
+                    <div class="flex items-center gap-1.5">
+                        <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
+                        <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.0</span>
+                    </div>
+                    <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                 </div>
             </div>
 
@@ -232,7 +241,7 @@
                         <path d="M2 12C4.5 7.5 8 5.5 12 5.5C16 5.5 19.5 7.5 22 12C19.5 16.5 16 18.5 12 18.5C8 18.5 4.5 16.5 2 12Z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
                         <circle cx="12" cy="12" r="2.7" stroke="currentColor" stroke-width="1.8"/>
                     </svg>
-                    <span id="labelPrivacyToggle" class="whitespace-nowrap">금액 숨김</span>
+                    <span id="labelPrivacyToggle" class="whitespace-nowrap">금액숨김</span>
                 </button>
                 <button id="btnOpenStocksModal" type="button" onclick="window.openStocksModal('manage')"
                     title="내 보유 종목 암호화 금고 열기"
@@ -244,6 +253,16 @@
                     </svg>
                     <span>내 종목</span>
                     <span id="headerStockCountBadge" class="px-1.5 py-0.2 rounded-full bg-amber-600 text-white text-[10px] font-extrabold leading-4">0</span>
+                </button>
+                <button id="btnOpenSyncModal" type="button" onclick="window.openSyncModal('cloud')"
+                    title="PC·스마트폰 로그인 동기화 및 암호화 백업 이동"
+                    class="inline-flex shrink-0 whitespace-nowrap h-8 leading-none items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-xs font-bold transition-colors">
+                    <svg class="w-3.5 h-3.5 text-sky-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <path d="M7.5 18.5H17C19.2 18.5 21 16.8 21 14.7C21 12.8 19.6 11.2 17.7 10.9C17.1 7.8 14.3 5.5 11 5.5C7.4 5.5 4.5 8.4 4.5 12C4.5 12.3 4.5 12.6 4.6 12.9C3.6 13.5 3 14.6 3 15.8C3 17.3 4.3 18.5 5.9 18.5H7.5Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                        <path d="M12 11.2V16M12 11.2L10 13.2M12 11.2L14 13.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
+                    <span id="labelSyncBtn">동기화</span>
                 </button>
                 <button type="button" onclick="window.openSecurityModal()"
                     title="보안 및 개인정보 보호 검증 정보"
@@ -1823,8 +1842,8 @@
                 <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2.5">
                     <span class="text-emerald-600 font-black mt-0.5">✓</span>
                     <div>
-                        <strong class="text-emerald-900">사용자 데이터 전송 0건 (Zero-Upload)</strong>
-                        <p class="text-emerald-800 mt-0.5">입력하신 투자 원금·종목·손익 데이터는 외부 서버로 절대 전송되지 않습니다. 미국주식 원화 환산을 위한 공개 <code class="bg-white/70 px-1 rounded">USD/KRW</code> 환율 API 2곳만 읽기 전용으로 제한 조회합니다.</p>
+                        <strong class="text-emerald-900">기본 Zero-Upload + 선택적 Zero-Knowledge E2EE 동기화</strong>
+                        <p class="text-emerald-800 mt-0.5">비로그인 상태에서는 데이터가 외부로 전혀 전송되지 않습니다. PC·스마트폰 클라우드 동기화를 직접 활성화한 경우에도 사용자 금고 비밀번호로 기기 내에서만 <code class="bg-white/70 px-1 rounded">PBKDF2 + AES-256-GCM</code> 암호화한 암호문만 저장되어 서버에서도 내용을 읽을 수 없습니다.</p>
                     </div>
                 </div>
                 <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex items-start gap-2.5">
@@ -1932,8 +1951,8 @@
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                     <button id="btnModalPrivacyToggle" type="button" onclick="window.togglePrivacyMode()"
-                        class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors whitespace-nowrap">
-                        <span id="labelModalPrivacyToggle">금액 숨김</span>
+                        class="inline-flex shrink-0 items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors whitespace-nowrap">
+                        <span id="labelModalPrivacyToggle">금액숨김</span>
                     </button>
                     <button type="button" onclick="window.closeStocksModal()"
                         class="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-800 font-bold text-sm inline-flex items-center justify-center">✕</button>
@@ -2128,6 +2147,212 @@
     </div>
 
     <!-- ================================================================ -->
+    <!-- PC·스마트폰 로그인 동기화 및 기기 간 암호화 이동 모달 (E2EE)        -->
+    <!-- ================================================================ -->
+    <div id="syncModal" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4">
+        <div class="bg-white rounded-none sm:rounded-2xl max-w-xl w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+            <!-- 모달 헤더 -->
+            <div class="safe-top px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl bg-sky-100 border border-sky-200 text-sky-700 inline-flex items-center justify-center shrink-0">
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none">
+                            <path d="M7.5 18.5H17C19.2 18.5 21 16.8 21 14.7C21 12.8 19.6 11.2 17.7 10.9C17.1 7.8 14.3 5.5 11 5.5C7.4 5.5 4.5 8.4 4.5 12C4.5 12.3 4.5 12.6 4.6 12.9C3.6 13.5 3 14.6 3 15.8C3 17.3 4.3 18.5 5.9 18.5H7.5Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                            <path d="M12 11.2V16M12 11.2L10 13.2M12 11.2L14 13.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </span>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                            <h3 class="text-sm sm:text-base font-extrabold text-slate-900 truncate">PC·스마트폰 암호화 동기화</h3>
+                            <span id="syncSupabaseStatusBadge" class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-extrabold whitespace-nowrap">서버 미설정</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 truncate">기기 내 PBKDF2 + AES-256-GCM 암호화 후 안전하게 연동합니다.</p>
+                    </div>
+                </div>
+                <button type="button" onclick="window.closeSyncModal()"
+                    class="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-800 font-bold text-sm inline-flex items-center justify-center shrink-0">✕</button>
+            </div>
+
+            <!-- 상단 2탭 스위치 -->
+            <div class="px-4 sm:px-5 pt-3 shrink-0">
+                <div class="flex rounded-xl bg-slate-100 p-1 border border-slate-200 gap-1">
+                    <button id="syncTabBtn-cloud" type="button" onclick="window.switchSyncModalTab('cloud')"
+                        class="flex-1 py-2 px-3 rounded-lg text-xs font-extrabold bg-white text-indigo-700 shadow-xs transition-all whitespace-nowrap">
+                        클라우드 로그인 자동 동기화
+                    </button>
+                    <button id="syncTabBtn-transfer" type="button" onclick="window.switchSyncModalTab('transfer')"
+                        class="flex-1 py-2 px-3 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap">
+                        기기 간 즉시 이동 (코드·파일)
+                    </button>
+                </div>
+            </div>
+
+            <!-- 본문 스크롤 영역 -->
+            <div class="safe-bottom flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                <!-- 상태 알림 배너 -->
+                <div id="syncModalNotice" class="hidden"></div>
+
+                <!-- [탭 1] Supabase 로그인 + Zero-Knowledge E2EE 클라우드 동기화 -->
+                <div id="syncPanel-cloud" class="space-y-4">
+                    <!-- Supabase 연결 설정 토글 -->
+                    <div class="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold text-slate-700">클라우드 서버 연결 (Supabase)</span>
+                            <button type="button" onclick="window.toggleSupabaseConfigBox()"
+                                class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700 whitespace-nowrap">
+                                연결 URL · Key 설정 ▾
+                            </button>
+                        </div>
+                        <div id="supabaseConfigBox" class="hidden space-y-2.5 pt-2 border-t border-slate-200">
+                            <p class="text-[11px] text-slate-600 leading-relaxed">
+                                무료 Supabase 프로젝트의 <strong>Project URL</strong>과 <strong>anon public key</strong>를 입력하고 <code class="bg-white px-1 rounded border">001_create_encrypted_vaults.sql</code>을 실행하면 PC와 폰이 자동 동기화됩니다.
+                            </p>
+                            <div>
+                                <label for="supabaseUrlInput" class="block text-[11px] font-bold text-slate-700 mb-1">Supabase Project URL</label>
+                                <input id="supabaseUrlInput" type="text" placeholder="https://xxxxxxxxxxxx.supabase.co"
+                                    class="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                            <div>
+                                <label for="supabaseAnonKeyInput" class="block text-[11px] font-bold text-slate-700 mb-1">Supabase Anon Public Key</label>
+                                <input id="supabaseAnonKeyInput" type="password" placeholder="eyJhbGciOi..."
+                                    class="w-full px-3 py-2 text-xs font-semibold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            </div>
+                            <div class="flex flex-wrap justify-end gap-2">
+                                <button type="button" onclick="window.clearSupabaseConfigFromUI()"
+                                    class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-600 hover:text-rose-600">초기화</button>
+                                <button type="button" onclick="window.saveSupabaseConfigFromUI()"
+                                    class="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-bold text-white">연결 설정 저장</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 비로그인 상태: 이메일 본인인증 / 비밀번호 로그인 -->
+                    <div id="syncCloudLoggedOutBox" class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <h4 class="text-sm font-extrabold text-slate-900">1단계 · 본인인증 로그인</h4>
+                            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 w-44">
+                                <button id="authModeOtpBtn" type="button" onclick="window.switchCloudAuthMode('otp')"
+                                    class="flex-1 py-1 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap">이메일 인증코드</button>
+                                <button id="authModePwBtn" type="button" onclick="window.switchCloudAuthMode('password')"
+                                    class="flex-1 py-1 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap">비밀번호</button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="syncAuthEmail" class="block text-xs font-bold text-slate-700 mb-1">이메일 주소</label>
+                            <input id="syncAuthEmail" type="text" inputmode="email" placeholder="example@gmail.com"
+                                class="w-full px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+                        </div>
+
+                        <!-- 이메일 6자리 OTP 로그인 -->
+                        <div id="authOtpBox" class="space-y-2.5">
+                            <button type="button" onclick="window.handleSendEmailOtp()"
+                                class="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-extrabold text-indigo-800 transition-colors">
+                                이메일로 6자리 인증코드 받기
+                            </button>
+                            <div class="flex flex-col sm:flex-row gap-2">
+                                <input id="syncAuthOtpCode" type="text" inputmode="numeric" maxlength="8" placeholder="메일로 받은 6자리 숫자"
+                                    class="flex-1 px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+                                <button type="button" onclick="window.handleVerifyEmailOtp()"
+                                    class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-extrabold text-white shadow-sm whitespace-nowrap">
+                                    인증 및 로그인
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 이메일 + 비밀번호 로그인/가입 -->
+                        <div id="authPasswordBox" class="hidden space-y-2.5">
+                            <div>
+                                <label for="syncAuthPassword" class="block text-xs font-bold text-slate-700 mb-1">계정 로그인 비밀번호 (6자 이상)</label>
+                                <input id="syncAuthPassword" type="password" placeholder="로그인용 비밀번호"
+                                    class="w-full px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+                            </div>
+                            <div class="flex gap-2">
+                                <button type="button" onclick="window.handlePasswordLogin()"
+                                    class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-extrabold text-white shadow-sm">로그인</button>
+                                <button type="button" onclick="window.handlePasswordSignUp()"
+                                    class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 whitespace-nowrap">새 계정 가입</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 로그인 완료 상태: 금고 암호화 비밀번호 입력 & 양방향 동기화 -->
+                    <div id="syncCloudLoggedInBox" class="hidden rounded-2xl bg-slate-900 text-white p-4 space-y-3.5 border border-slate-800">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="text-[11px] text-slate-400">로그인된 계정</div>
+                                <div id="syncLoggedInEmail" class="text-sm font-extrabold text-white truncate">-</div>
+                            </div>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <span id="syncVaultPassStateBadge" class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-extrabold whitespace-nowrap">비밀번호 입력 필요</span>
+                                <button type="button" onclick="window.handleCloudLogout()"
+                                    class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-300 whitespace-nowrap">로그아웃</button>
+                            </div>
+                        </div>
+
+                        <div id="syncLastSyncedText" class="text-[11px] text-sky-300 bg-sky-500/10 border border-sky-400/30 rounded-xl px-3 py-2">
+                            아직 동기화를 실행하지 않았습니다.
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <label for="syncVaultPassphraseInput" class="block text-xs font-bold text-slate-200">
+                                내 금고 암호화 비밀번호 <span class="text-emerald-400 font-normal">(서버에 절대 전송되지 않음 · PC/폰 동일하게 입력)</span>
+                            </label>
+                            <input id="syncVaultPassphraseInput" type="password" placeholder="4자 이상 (예: 나만의 6자리 이상 암호)"
+                                class="w-full px-3 py-2.5 text-sm font-bold bg-slate-800 text-white border border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder:text-slate-500">
+                        </div>
+
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <button type="button" onclick="window.handleCloudSyncNow()"
+                                class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-sm transition-colors">
+                                지금 양방향 동기화 (불러오기 + 병합 업로드)
+                            </button>
+                            <button type="button" onclick="window.handleCloudUploadOverwrite()"
+                                class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-300 whitespace-nowrap">
+                                현재 기기로 덮어쓰기
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- [탭 2] 서버/로그인 없이 기기 간 즉시 암호화 이동 (코드 · 파일) -->
+                <div id="syncPanel-transfer" class="hidden space-y-4">
+                    <div class="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2.5">
+                        <h4 class="text-xs font-extrabold text-slate-900">1) 보내는 기기(맥북 등)에서 암호화 내보내기</h4>
+                        <p class="text-[11px] text-slate-600">서버 설정 없이도 보유 종목·시나리오를 PIN 번호로 AES-256-GCM 암호화해 아이폰으로 바로 옮길 수 있습니다.</p>
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <input id="transferExportPin" type="password" placeholder="전송용 암호 PIN (4자 이상)"
+                                class="flex-1 px-3 py-2 text-xs font-bold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <button type="button" onclick="window.handleCopyTransferCode()"
+                                class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-bold text-white whitespace-nowrap">암호화 코드 복사</button>
+                            <button type="button" onclick="window.handleDownloadTransferFile()"
+                                class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-xs font-bold text-white whitespace-nowrap">.lrs 파일 저장</button>
+                        </div>
+                        <textarea id="transferExportOutput" rows="3" readonly
+                            class="hidden w-full p-2.5 text-[11px] font-mono bg-white border border-slate-300 rounded-xl text-slate-700"></textarea>
+                    </div>
+
+                    <div class="rounded-2xl bg-emerald-50/60 border border-emerald-200 p-4 space-y-2.5">
+                        <h4 class="text-xs font-extrabold text-emerald-950">2) 받는 기기(아이폰 등)에서 복호화하여 병합하기</h4>
+                        <p class="text-[11px] text-emerald-900">기존 종목을 덮어쓰지 않고 안전하게 합칩니다. 같은 PIN 번호를 입력하세요.</p>
+                        <textarea id="transferImportInput" rows="2" placeholder="LRS1.... 암호화 코드를 여기에 붙여넣으세요"
+                            class="w-full p-2.5 text-xs font-mono bg-white border border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+                        <div class="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                            <input id="transferImportPin" type="password" placeholder="보낼 때 쓴 PIN 입력"
+                                class="flex-1 px-3 py-2 text-xs font-bold bg-white border border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <button type="button" onclick="window.handleImportTransferCode()"
+                                class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-extrabold text-white whitespace-nowrap">코드 복호화 병합</button>
+                            <label class="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-300 text-xs font-bold text-emerald-900 text-center cursor-pointer whitespace-nowrap">
+                                .lrs 파일 열기
+                                <input type="file" accept=".lrs,.json,.txt" class="hidden" onchange="window.handleImportTransferFile(this)">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================ -->
     <!-- 모바일 전용 하단 고정 4탭 내비게이션 바 (768px 미만 노출)        -->
     <!-- ================================================================ -->
     <nav id="mobileBottomNav" aria-label="모바일 하단 메뉴"
@@ -2182,7 +2407,8 @@
         </div>
     </nav>
 
-    <!-- 핵심 계산·차트·네이티브 연동 스크립트 -->
+    <!-- 핵심 계산·차트·네이티브 연동 & 클라우드 E2EE 동기화 스크립트 -->
     <script src="./app.js"></script>
+    <script src="./sync.js"></script>
 </body>
 </html>

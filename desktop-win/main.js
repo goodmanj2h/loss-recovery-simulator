@@ -211,9 +211,15 @@ function setupApplicationMenu() {
 }
 
 app.whenReady().then(() => {
-    // [보안 핵심] file:// 로컬 리소스 외의 모든 외부 HTTP/HTTPS/WebSocket 네트워크 요청을 100% 차단합니다.
+    // [보안 핵심] 로컬 리소스(file://, data:, blob:)와 사용자 동의 E2EE 동기화(Supabase HTTPS) 외 모든 외부 요청 차단
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-        if (details.url.startsWith('file://') || details.url.startsWith('data:') || details.url.startsWith('blob:')) {
+        const u = String(details.url || '');
+        if (
+            u.startsWith('file://') ||
+            u.startsWith('data:') ||
+            u.startsWith('blob:') ||
+            /^https:\/\/[a-z0-9-]+\.supabase\.co(\/|$)/i.test(u)
+        ) {
             callback({ cancel: false });
         } else {
             callback({ cancel: true });

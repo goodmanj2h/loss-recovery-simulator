@@ -1587,11 +1587,11 @@
         }
     }
 
-    /** 시나리오·보유 종목·프라이버시 설정·최근 세션을 통합 금고 v2 JSON으로 암호화 저장합니다. */
-    async function persistVault(includeSession = true) {
+    /** 현재 앱 상태 전체를 통합 금고 v2 JSON 객체로 조립합니다 (로컬 저장 · 클라우드 동기화 공용). */
+    function buildVaultPayload(includeSession = true) {
         const nextSession = includeSession ? buildCurrentSessionSnapshot() : state.lastSession;
         state.lastSession = nextSession;
-        const vaultObj = {
+        return {
             version: 2,
             scenarios: state.scenarios,
             stocks: state.stocks,
@@ -1602,6 +1602,11 @@
             stockSortMode: state.stockSortMode,
             lastSession: nextSession
         };
+    }
+
+    /** 시나리오·보유 종목·프라이버시 설정·최근 세션을 통합 금고 v2 JSON으로 암호화 저장합니다. */
+    async function persistVault(includeSession = true, options = {}) {
+        const vaultObj = buildVaultPayload(includeSession);
         const json = JSON.stringify(vaultObj);
         const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
         if (macBridge) {
@@ -1609,22 +1614,36 @@
                 action: 'save',
                 payloadBase64: encodeBase64Utf8(json)
             });
-            return;
-        }
-        if (window.desktopScenarioStore) {
+        } else if (window.desktopScenarioStore) {
             try {
                 await window.desktopScenarioStore.save(json);
             } catch (e) {
                 console.error('Windows 암호화 저장 실패:', e);
             }
-            return;
+        } else {
+            try {
+                await saveWebEncryptedScenarios(json);
+            } catch (e) {
+                console.error('웹 암호화 저장 실패(세션 메모리로만 유지):', e);
+            }
         }
-        try {
-            await saveWebEncryptedScenarios(json);
-        } catch (e) {
-            console.error('웹 암호화 저장 실패(세션 메모리로만 유지):', e);
+
+        if (!options.skipCloudSync && window.CloudSync && typeof window.CloudSync.onLocalVaultChanged === 'function') {
+            window.CloudSync.onLocalVaultChanged();
         }
     }
+
+    /** 클라우드 동기화 및 암호화 백업 내보내기용 금고 스냅샷 반환 */
+    window.__exportVaultForSync = function () {
+        return buildVaultPayload(true);
+    };
+
+    /** 원격 클라우드 또는 암호화 코드/파일에서 병합된 금고 데이터를 앱 상태와 로컬 저장소에 반영 */
+    window.__applySyncedVault = async function (mergedVault) {
+        const safeVault = parseVaultData(mergedVault);
+        applyVaultPayload(safeVault);
+        await persistVault(true, { skipCloudSync: true });
+    };
 
     /** 기존 시나리오 저장 호환 래퍼 */
     async function persistScenarios() {
@@ -3958,7 +3977,7 @@
                 ? 'inline-flex shrink-0 whitespace-nowrap h-8 leading-none items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-white text-xs font-bold transition-colors'
                 : 'inline-flex shrink-0 whitespace-nowrap h-8 leading-none items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition-colors';
         }
-        if (label) label.textContent = masked ? '숨김 중' : '금액 숨김';
+        if (label) label.textContent = masked ? '숨김중' : '금액숨김';
         if (eye) {
             eye.innerHTML = masked
                 ? '<path d="M2 12C4.5 7.5 8 5.5 12 5.5C16 5.5 19.5 7.5 22 12C19.5 16.5 16 18.5 12 18.5C8 18.5 4.5 16.5 2 12Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 4L20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
@@ -3969,7 +3988,7 @@
                 ? 'inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white border border-slate-900 text-xs font-bold transition-colors'
                 : 'inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors';
         }
-        if (modalLabel) modalLabel.textContent = masked ? '금액 숨김 중' : '금액 숨김';
+        if (modalLabel) modalLabel.textContent = masked ? '숨김중' : '금액숨김';
     }
 
     /** 금액 숨김(프라이버시) 모드를 켜거나 끕니다 (단축키 Alt+H). */
@@ -4649,6 +4668,7 @@
                 window.closeQuickSaveModal();
                 window.closeSecurityModal();
                 window.closeInstallModal();
+                if (window.closeSyncModal) window.closeSyncModal();
             }
         });
     }
@@ -4669,12 +4689,33 @@
         updateCompareCalculator();
         loadScenarios();
 
-        // HTTPS 또는 로컬호스트 PWA 배포 환경에서만 오프라인 서비스 워커 등록
+        // HTTPS 또는 로컬호스트 PWA 배포 환경에서만 오프라인 서비스 워커 등록 및 즉시 최신화
         if ('serviceWorker' in navigator &&
             (window.location.protocol === 'https:' ||
              window.location.hostname === 'localhost' ||
              window.location.hostname === '127.0.0.1')) {
-            navigator.serviceWorker.register('./service-worker.js').catch((err) => {
+            let swRefreshing = false;
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                if (swRefreshing) return;
+                swRefreshing = true;
+                window.location.reload();
+            });
+
+            navigator.serviceWorker.register('./service-worker.js', { updateViaCache: 'none' }).then((reg) => {
+                if (reg.waiting) {
+                    reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                }
+                reg.addEventListener('updatefound', () => {
+                    const installing = reg.installing;
+                    if (!installing) return;
+                    installing.addEventListener('statechange', () => {
+                        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                            installing.postMessage({ type: 'SKIP_WAITING' });
+                        }
+                    });
+                });
+                reg.update().catch(() => {});
+            }).catch((err) => {
                 console.warn('Service Worker 등록 건너뜀:', err);
             });
         }
