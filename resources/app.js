@@ -584,9 +584,9 @@
         document.querySelectorAll('.quick-loss-chip').forEach(chip => {
             const val = parseFloat(chip.dataset.loss || '0');
             if (res.lossPct > 0 && Math.abs(val - res.lossPct) < 0.05) {
-                chip.className = 'quick-loss-chip px-2.5 py-1 rounded-md bg-rose-600 border border-rose-600 text-xs font-bold text-white shadow-xs';
+                chip.className = 'quick-loss-chip whitespace-nowrap shrink-0 px-2.5 py-1.5 sm:py-1 rounded-md bg-rose-600 border border-rose-600 text-xs font-bold text-white shadow-xs';
             } else {
-                chip.className = 'quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700';
+                chip.className = 'quick-loss-chip whitespace-nowrap shrink-0 px-2.5 py-1.5 sm:py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700';
             }
         });
 
@@ -797,12 +797,12 @@
             document.getElementById('avgNeedGainPct').textContent = '+0.00%';
             const elPnlPct = document.getElementById('avgCurLossPct');
             elPnlPct.textContent = '0.00%';
-            elPnlPct.className = 'text-2xl font-black mt-1 text-slate-400';
+            elPnlPct.className = 'fluid-sub-num font-black mt-1 text-slate-400';
             document.getElementById('avgTotalCost').textContent = formatMoney(0);
             document.getElementById('avgCurVal').textContent = formatMoney(0);
             const elPnlAmt = document.getElementById('avgPnlAmount');
             elPnlAmt.textContent = formatMoney(0);
-            elPnlAmt.className = 'text-sm sm:text-base font-extrabold mt-0.5 text-slate-400';
+            elPnlAmt.className = 'fluid-metric-num font-extrabold mt-0.5 text-slate-400 break-keep';
             document.getElementById('avgBreakEvenPrice').textContent = formatUnitPrice(0);
             document.getElementById('avgPriceDiff').textContent = '평단가·수량·현재가를 입력하면 자동 계산됩니다.';
             document.getElementById('avgGoalTitle').textContent = `+${targetProfit}% 수익 달성 목표 주가`;
@@ -823,13 +823,13 @@
         document.getElementById('avgNeedGainPct').textContent = `+${needGainPct.toFixed(2)}%`;
         const elPnlPct = document.getElementById('avgCurLossPct');
         elPnlPct.textContent = `${curLossPct >= 0 ? '+' : ''}${curLossPct.toFixed(2)}%`;
-        elPnlPct.className = `text-2xl font-black mt-1 ${curLossPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+        elPnlPct.className = `fluid-sub-num font-black mt-1 ${curLossPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
 
         document.getElementById('avgTotalCost').textContent = formatMoney(totalCost);
         document.getElementById('avgCurVal').textContent = formatMoney(curVal);
         const elPnlAmt = document.getElementById('avgPnlAmount');
         elPnlAmt.textContent = `${pnl >= 0 ? '+' : '-'}${formatMoney(Math.abs(pnl))}`;
-        elPnlAmt.className = `text-sm sm:text-base font-extrabold mt-0.5 ${pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+        elPnlAmt.className = `fluid-metric-num font-extrabold mt-0.5 break-keep ${pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
 
         document.getElementById('avgBreakEvenPrice').textContent = formatUnitPrice(buyPrice);
         document.getElementById('avgPriceDiff').textContent = buyPrice > curPrice
@@ -1686,15 +1686,15 @@
             const risk = getRiskInfo(item.lossPct);
             return `
                 <tr class="hover:bg-slate-50 transition-colors">
-                    <td class="py-3 px-4 font-bold text-slate-900">
+                    <td class="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
                         ${escapeHTML(item.name)}
                         <div class="text-[10px] text-slate-400 font-normal">${escapeHTML(item.createdAt || '')}</div>
                     </td>
-                    <td class="py-3 px-4 font-semibold text-slate-700">${escapeHTML(formatMoney(item.capital, item.currency))}</td>
-                    <td class="py-3 px-4 font-bold text-rose-600">-${Number(item.lossPct).toFixed(1)}%</td>
-                    <td class="py-3 px-4 font-semibold text-slate-800">${escapeHTML(formatMoney(item.remainingAmount, item.currency))}</td>
-                    <td class="py-3 px-4 font-black text-amber-600">+${Number(item.requiredGainPct).toLocaleString('ko-KR')}%</td>
-                    <td class="py-3 px-4">
+                    <td class="py-3 px-4 font-semibold text-slate-700 whitespace-nowrap tabular-nums">${escapeHTML(formatMoney(item.capital, item.currency))}</td>
+                    <td class="py-3 px-4 font-bold text-rose-600 whitespace-nowrap tabular-nums">-${Number(item.lossPct).toFixed(1)}%</td>
+                    <td class="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap tabular-nums">${escapeHTML(formatMoney(item.remainingAmount, item.currency))}</td>
+                    <td class="py-3 px-4 font-black text-amber-600 whitespace-nowrap tabular-nums">+${Number(item.requiredGainPct).toLocaleString('ko-KR')}%</td>
+                    <td class="py-3 px-4 whitespace-nowrap">
                         <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${risk.badgeLight}">
                             ${escapeHTML(risk.label)}
                         </span>
@@ -1702,11 +1702,11 @@
                     <td class="py-3 px-4 text-slate-500 max-w-[180px] truncate">${escapeHTML(item.note || '-')}</td>
                     <td class="py-3 px-4 text-right space-x-1 no-print whitespace-nowrap">
                         <button type="button" onclick="window.loadScenarioItem('${escapeHTML(item.id)}')"
-                            class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold">
+                            class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold whitespace-nowrap">
                             불러오기
                         </button>
                         <button type="button" onclick="window.deleteScenarioItem('${escapeHTML(item.id)}')"
-                            class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold">
+                            class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold whitespace-nowrap">
                             삭제
                         </button>
                     </td>
@@ -1856,8 +1856,8 @@
         const btnUsd = document.getElementById('currBtn-USD');
         const fxFactor = getActiveFxRate();
         if (curr === 'USD') {
-            btnUsd.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-slate-900 text-white shadow-sm transition-all whitespace-nowrap shrink-0';
-            btnKrw.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap shrink-0';
+            btnUsd.className = 'h-full px-2.5 py-1 rounded-md text-xs font-bold bg-slate-900 text-white shadow-sm transition-all whitespace-nowrap shrink-0 leading-none';
+            btnKrw.className = 'h-full px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap shrink-0 leading-none';
             document.getElementById('capitalUnitPrefix').textContent = '$';
             document.getElementById('capitalUnitSuffix').textContent = 'USD';
             document.getElementById('inputCapital').placeholder = '예: 50,000';
@@ -1876,8 +1876,8 @@
                 }
             });
         } else {
-            btnKrw.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-slate-900 text-white shadow-sm transition-all whitespace-nowrap shrink-0';
-            btnUsd.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap shrink-0';
+            btnKrw.className = 'h-full px-2.5 py-1 rounded-md text-xs font-bold bg-slate-900 text-white shadow-sm transition-all whitespace-nowrap shrink-0 leading-none';
+            btnUsd.className = 'h-full px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap shrink-0 leading-none';
             document.getElementById('capitalUnitPrefix').textContent = '₩';
             document.getElementById('capitalUnitSuffix').textContent = '원';
             document.getElementById('inputCapital').placeholder = '예: 100,000,000';
@@ -2166,14 +2166,14 @@
         const boxShares = document.getElementById('capitalSharesBox');
 
         if (mode === 'shares') {
-            btnShares.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all';
-            btnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all';
+            btnShares.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all whitespace-nowrap shrink-0';
+            btnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap shrink-0';
             boxShares.classList.remove('hidden');
             boxDirect.classList.add('hidden');
             recalcCapitalFromHoldings('modeSwitch');
         } else {
-            btnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all';
-            btnShares.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all';
+            btnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all whitespace-nowrap shrink-0';
+            btnShares.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap shrink-0';
             boxDirect.classList.remove('hidden');
             boxShares.classList.add('hidden');
             updateSimulatorUI('modeSwitch');
@@ -2407,11 +2407,11 @@
             document.getElementById('profitTierBadge').textContent = '입력 대기';
             document.getElementById('profitTierBadge').className = 'px-2.5 py-0.5 rounded-full text-xs font-bold border bg-slate-700/80 text-slate-300 border-slate-600';
             document.getElementById('profitNetAmount').textContent = '+0원';
-            document.getElementById('profitNetAmount').className = 'text-4xl sm:text-5xl font-black text-emerald-400 tracking-tight mt-1';
+            document.getElementById('profitNetAmount').className = 'fluid-hero-num font-black text-emerald-400 tracking-tight mt-1';
             if (profitKrwEl) profitKrwEl.classList.add('hidden');
             document.getElementById('profitExactAmount').textContent = '평단가 · 주식 수 · 가정 목표 주가를 입력하세요';
             document.getElementById('profitNetPct').textContent = '+0.00%';
-            document.getElementById('profitNetPct').className = 'text-2xl sm:text-3xl font-black text-amber-300 mt-0.5';
+            document.getElementById('profitNetPct').className = 'fluid-sub-num font-black text-amber-300 mt-0.5';
             document.getElementById('profitMultiplier').textContent = '원금의 0.00배';
             document.getElementById('profitSummaryCost').textContent = formatMoney(buyPrice * shares);
             document.getElementById('profitFinalVal').textContent = formatMoney(0);
@@ -2440,7 +2440,7 @@
         const netSign = calc.netProfit >= 0 ? '+' : '-';
         const elNetAmt = document.getElementById('profitNetAmount');
         elNetAmt.textContent = `${netSign}${formatMoney(Math.abs(calc.netProfit))}`;
-        elNetAmt.className = `text-4xl sm:text-5xl font-black tracking-tight mt-1 ${calc.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+        elNetAmt.className = `fluid-hero-num font-black tracking-tight mt-1 ${calc.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
 
         if (state.privacyMode) {
             document.getElementById('profitExactAmount').textContent = '금액 숨김 모드 활성 중 (비율과 배수만 표시)';
@@ -2455,7 +2455,7 @@
 
         const elNetPct = document.getElementById('profitNetPct');
         elNetPct.textContent = `${calc.netReturnPct >= 0 ? '+' : ''}${calc.netReturnPct.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
-        elNetPct.className = `text-2xl sm:text-3xl font-black mt-0.5 ${calc.netReturnPct >= 0 ? 'text-amber-300' : 'text-rose-400'}`;
+        elNetPct.className = `fluid-sub-num font-black mt-0.5 ${calc.netReturnPct >= 0 ? 'text-amber-300' : 'text-rose-400'}`;
 
         document.getElementById('profitMultiplier').textContent = `원금의 ${calc.multiplier.toFixed(2)}배`;
         document.getElementById('profitSummaryCost').textContent = formatMoney(calc.totalCost);
@@ -2552,10 +2552,10 @@
             return `
                 <tr onclick="window.selectProfitTargetPrice(${mPrice})"
                     class="cursor-pointer transition-colors ${isSelected ? 'bg-emerald-50 font-bold' : 'hover:bg-slate-50'}">
-                    <td class="py-2.5 px-3.5 font-bold text-slate-800">${m.label}</td>
-                    <td class="py-2.5 px-3.5 font-semibold text-indigo-700">${escapeHTML(formatUnitPrice(mPrice))}</td>
-                    <td class="py-2.5 px-3.5 text-slate-700">${escapeHTML(formatMoney(res.netFinalVal))}</td>
-                    <td class="py-2.5 px-3.5 text-right font-black text-emerald-700">+${escapeHTML(formatMoney(res.netProfit))}</td>
+                    <td class="py-2.5 px-3.5 font-bold text-slate-800 whitespace-nowrap">${m.label}</td>
+                    <td class="py-2.5 px-3.5 font-semibold text-indigo-700 whitespace-nowrap tabular-nums">${escapeHTML(formatUnitPrice(mPrice))}</td>
+                    <td class="py-2.5 px-3.5 text-slate-700 whitespace-nowrap tabular-nums">${escapeHTML(formatMoney(res.netFinalVal))}</td>
+                    <td class="py-2.5 px-3.5 text-right font-black text-emerald-700 whitespace-nowrap tabular-nums">+${escapeHTML(formatMoney(res.netProfit))}</td>
                 </tr>`;
         }).join('');
     }
@@ -2839,11 +2839,11 @@
         const btnUsd = document.getElementById('stockCurrUSD');
         if (btnKrw && btnUsd) {
             if (state.stockFormCurrency === 'USD') {
-                btnUsd.className = 'py-1.5 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 shadow-xs';
-                btnKrw.className = 'py-1.5 rounded-lg text-[11px] font-semibold text-slate-600';
+                btnUsd.className = 'py-1.5 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap shrink-0';
+                btnKrw.className = 'py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 whitespace-nowrap shrink-0';
             } else {
-                btnKrw.className = 'py-1.5 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 shadow-xs';
-                btnUsd.className = 'py-1.5 rounded-lg text-[11px] font-semibold text-slate-600';
+                btnKrw.className = 'py-1.5 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap shrink-0';
+                btnUsd.className = 'py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 whitespace-nowrap shrink-0';
             }
         }
         document.querySelectorAll('.stock-form-unit-suffix').forEach(el => {
@@ -2868,13 +2868,13 @@
         if (!btnAdd || !btnSell || !panelAdd || !panelSell) return;
 
         if (state.stockTradeTab === 'sell') {
-            btnSell.className = 'px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-rose-700 shadow-xs';
-            btnAdd.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-600';
+            btnSell.className = 'px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-rose-700 shadow-xs whitespace-nowrap shrink-0';
+            btnAdd.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-600 whitespace-nowrap shrink-0';
             panelSell.classList.remove('hidden');
             panelAdd.classList.add('hidden');
         } else {
-            btnAdd.className = 'px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-indigo-700 shadow-xs';
-            btnSell.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-600';
+            btnAdd.className = 'px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-indigo-700 shadow-xs whitespace-nowrap shrink-0';
+            btnSell.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-600 whitespace-nowrap shrink-0';
             panelAdd.classList.remove('hidden');
             panelSell.classList.add('hidden');
         }
@@ -3163,8 +3163,8 @@
             const btn = document.getElementById(`stockFilter-${key}`);
             if (!btn) return;
             btn.className = key === curr
-                ? 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-xs'
-                : 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+                ? 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-xs whitespace-nowrap shrink-0'
+                : 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0';
         });
         renderStocksList();
     };
@@ -3311,14 +3311,14 @@
                 : '<span class="text-slate-400">목표가 미입력</span>';
 
             return `
-                <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-800/80 rounded-xl px-3.5 py-2 border border-slate-700/80">
-                    <div class="flex items-center gap-2">
-                        <span class="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[11px] font-extrabold">${curr} (${list.length}종목)</span>
-                        <span class="text-xs text-slate-300">총 원금 <strong class="text-white">${escapeHTML(formatMoney(totalCost, curr))}</strong></span>
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-800/80 rounded-xl px-3.5 py-2 border border-slate-700/80">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[11px] font-extrabold whitespace-nowrap shrink-0">${curr} (${list.length}종목)</span>
+                        <span class="text-xs text-slate-300 whitespace-nowrap">총 원금 <strong class="text-white">${escapeHTML(formatMoney(totalCost, curr))}</strong></span>
                     </div>
-                    <div class="flex flex-wrap items-center gap-4 text-[11px]">
-                        <span>현재 평가손익: ${curBadge}</span>
-                        <span>목표 도달 시 예상 수익: ${tgtBadge}</span>
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                        <span class="whitespace-nowrap">현재 평가손익: ${curBadge}</span>
+                        <span class="whitespace-nowrap">목표 도달 시 예상 수익: ${tgtBadge}</span>
                     </div>
                 </div>
             `;
@@ -3349,13 +3349,13 @@
                 : '<span class="text-slate-400">현재가 일부 미입력</span>';
             groups.push(`
                 <div class="flex flex-wrap items-center justify-between gap-2 bg-indigo-950/70 rounded-xl px-3.5 py-2 border border-indigo-500/40 text-[11px]">
-                    <div class="flex items-center gap-2">
-                        <span class="px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-200 font-extrabold">한·미 통합 원화 총합</span>
-                        <span class="text-slate-300">기준 ${escapeHTML(formatUnitPrice(fx, 'KRW'))}</span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-200 font-extrabold whitespace-nowrap shrink-0">한·미 통합 원화 총합</span>
+                        <span class="text-slate-300 whitespace-nowrap">기준 ${escapeHTML(formatUnitPrice(fx, 'KRW'))}</span>
                     </div>
-                    <div class="flex flex-wrap items-center gap-3">
-                        <span>합산 원금 <strong class="text-white">${escapeHTML(formatMoney(combinedCost, 'KRW'))}</strong></span>
-                        <span>손익: ${curText}</span>
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span class="whitespace-nowrap">합산 원금 <strong class="text-white">${escapeHTML(formatMoney(combinedCost, 'KRW'))}</strong></span>
+                        <span class="whitespace-nowrap">손익: ${curText}</span>
                     </div>
                 </div>
             `);
@@ -3403,7 +3403,7 @@
             return `
                 <div draggable="true" data-stock-id="${escapeHTML(item.id)}"
                     class="stock-card-item rounded-2xl border ${isChecked ? 'border-indigo-400 bg-indigo-50/30' : 'border-slate-200 bg-white'} p-3.5 shadow-xs space-y-2.5 transition-all">
-                    <div class="flex items-start justify-between gap-2">
+                    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
                         <div class="flex items-start gap-2 min-w-0 flex-1">
                             <span title="드래그해 순서 변경" class="mt-1 text-slate-300 hover:text-slate-500 cursor-grab active:cursor-grabbing shrink-0 select-none">
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -3432,7 +3432,7 @@
                                 </div>
                             </label>
                         </div>
-                        <div class="flex items-center gap-1 shrink-0">
+                        <div class="flex items-center gap-1 shrink-0 self-end sm:self-auto">
                             <button type="button" ${isFirst ? 'disabled' : ''} onclick="window.moveStockOrder('${escapeHTML(item.id)}', -1)" title="위로 이동" aria-label="위로 이동"
                                 class="p-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 disabled:opacity-30 disabled:cursor-not-allowed">
                                 <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>
@@ -3442,22 +3442,22 @@
                                 <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
                             </button>
                             <button type="button" onclick="window.editStockItem('${escapeHTML(item.id)}')"
-                                class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700">수정</button>
+                                class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 whitespace-nowrap">수정</button>
                             <button type="button" onclick="window.deleteStockItem('${escapeHTML(item.id)}')"
-                                class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-[11px] font-bold text-rose-700">삭제</button>
+                                class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-[11px] font-bold text-rose-700 whitespace-nowrap">삭제</button>
                         </div>
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
                         <span class="text-[10px] text-slate-400">최근 수정: ${escapeHTML(item.updatedAt || '-')}</span>
                         <div class="flex flex-wrap gap-1.5">
                             <button type="button" onclick="window.openNpayForStock('${escapeHTML(item.id)}')" title="Npay 증권에서 실시간 시세 보기"
-                                class="px-2 py-1 rounded-lg bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold transition-colors">Npay ↗</button>
+                                class="px-2 py-1 rounded-lg bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold transition-colors whitespace-nowrap">Npay ↗</button>
                             <button type="button" onclick="window.loadStockToSimulator('${escapeHTML(item.id)}')"
-                                class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold transition-colors">손실복구 불러오기</button>
+                                class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold transition-colors whitespace-nowrap">손실복구 불러오기</button>
                             <button type="button" onclick="window.loadStockToProfit('${escapeHTML(item.id)}')"
-                                class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold transition-colors">목표수익 불러오기</button>
+                                class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold transition-colors whitespace-nowrap">목표수익 불러오기</button>
                             <button type="button" onclick="window.loadStockToLab('${escapeHTML(item.id)}', 'dca')"
-                                class="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold transition-colors">물타기</button>
+                                class="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold transition-colors whitespace-nowrap">물타기</button>
                         </div>
                     </div>
                 </div>
@@ -3826,13 +3826,13 @@
         const wrapS = document.getElementById('dcaSharesWrap');
 
         if (mode === 'amount') {
-            btnA.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm';
-            btnS.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+            btnA.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm whitespace-nowrap shrink-0';
+            btnS.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0';
             wrapA.classList.remove('hidden');
             wrapS.classList.add('hidden');
         } else {
-            btnS.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm';
-            btnA.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+            btnS.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm whitespace-nowrap shrink-0';
+            btnA.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0';
             wrapS.classList.remove('hidden');
             wrapA.classList.add('hidden');
         }
@@ -3844,11 +3844,11 @@
         const btnY = document.getElementById('roadPeriodYear');
         const btnM = document.getElementById('roadPeriodMonth');
         if (period === 'year') {
-            btnY.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm';
-            btnM.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+            btnY.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm whitespace-nowrap shrink-0';
+            btnM.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0';
         } else {
-            btnM.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm';
-            btnY.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+            btnM.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm whitespace-nowrap shrink-0';
+            btnY.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0';
         }
         updateRoadmapCalculator();
     };
@@ -3955,8 +3955,8 @@
         if (btn) {
             btn.setAttribute('aria-pressed', masked ? 'true' : 'false');
             btn.className = masked
-                ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-white text-xs font-bold transition-colors'
-                : 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition-colors';
+                ? 'inline-flex shrink-0 whitespace-nowrap h-8 leading-none items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-white text-xs font-bold transition-colors'
+                : 'inline-flex shrink-0 whitespace-nowrap h-8 leading-none items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition-colors';
         }
         if (label) label.textContent = masked ? '숨김 중' : '금액 숨김';
         if (eye) {
@@ -3966,8 +3966,8 @@
         }
         if (modalBtn) {
             modalBtn.className = masked
-                ? 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white border border-slate-900 text-xs font-bold transition-colors'
-                : 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors';
+                ? 'inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white border border-slate-900 text-xs font-bold transition-colors'
+                : 'inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors';
         }
         if (modalLabel) modalLabel.textContent = masked ? '금액 숨김 중' : '금액 숨김';
     }
@@ -4260,19 +4260,19 @@
             const impactLabel = fxAdj.fxImpactKrw >= 0 ? '환차익 방어 효과' : '환차손 추가 부담';
             const impactColor = fxAdj.fxImpactKrw >= 0 ? 'text-emerald-700' : 'text-rose-600';
             compCard.innerHTML = `
-                <div class="flex justify-between">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
                     <span class="text-slate-500">매수 환율 → 비교 환율</span>
                     <strong class="text-slate-800">${escapeHTML(formatUnitPrice(fxAdj.effectiveBuyFx, 'KRW'))} → ${escapeHTML(formatUnitPrice(fxAdj.effectiveCurFx, 'KRW'))} (${fxSign}${fxAdj.fxChangePct.toFixed(1)}%)</strong>
                 </div>
-                <div class="flex justify-between">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
                     <span class="text-slate-500">달러 기준 vs 원화 실질 손익</span>
                     <span>달러 <strong>-${res.lossPct.toFixed(1)}%</strong> / 원화 <strong class="${fxAdj.krwReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${krwSign}${fxAdj.krwReturnPct.toFixed(1)}%</strong></span>
                 </div>
-                <div class="flex justify-between">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
                     <span class="text-slate-500">원화 본전 복구 필요 주가 상승</span>
                     <strong class="text-indigo-700">+${fxAdj.krwRequiredGainPct.toFixed(2)}%</strong>
                 </div>
-                <div class="flex justify-between pt-1 border-t border-slate-100">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 pt-1 border-t border-slate-100">
                     <span class="text-slate-500">${impactLabel}</span>
                     <strong class="${impactColor}">${impactSign}${escapeHTML(formatMoney(Math.abs(fxAdj.fxImpactKrw), 'KRW'))}</strong>
                 </div>
@@ -4330,15 +4330,15 @@
             const fxSign = fxAdj.fxChangePct >= 0 ? '+' : '';
             const impactSign = fxAdj.fxImpactKrw >= 0 ? '+' : '-';
             compCard.innerHTML = `
-                <div class="flex justify-between">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
                     <span class="text-slate-500">매수 환율 → 매도 예상 환율</span>
                     <strong>${escapeHTML(formatUnitPrice(fxAdj.effectiveBuyFx, 'KRW'))} → ${escapeHTML(formatUnitPrice(fxAdj.effectiveSellFx, 'KRW'))} (${fxSign}${fxAdj.fxChangePct.toFixed(1)}%)</strong>
                 </div>
-                <div class="flex justify-between">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
                     <span class="text-slate-500">달러 세후 수익률 vs 원화 실질 수익률</span>
                     <span>달러 <strong>+${calc.netReturnPct.toFixed(1)}%</strong> / 원화 <strong class="${fxAdj.krwNetReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%</strong></span>
                 </div>
-                <div class="flex justify-between pt-1 border-t border-slate-100">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 pt-1 border-t border-slate-100">
                     <span class="text-slate-500">환율 변동 영향(환차손익)</span>
                     <strong class="${fxAdj.fxImpactKrw >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${impactSign}${escapeHTML(formatMoney(Math.abs(fxAdj.fxImpactKrw), 'KRW'))}</strong>
                 </div>
