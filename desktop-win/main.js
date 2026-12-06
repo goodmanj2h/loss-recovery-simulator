@@ -161,18 +161,23 @@ function setupApplicationMenu() {
             label: '보기(&V)',
             submenu: [
                 {
-                    label: '실전 시뮬레이터',
+                    label: '실전 손실복구',
                     accelerator: 'CmdOrCtrl+1',
                     click: () => mainWindow && mainWindow.webContents.executeJavaScript("window.switchMainTab && window.switchMainTab('simulator')")
                 },
                 {
-                    label: '전략 실험실',
+                    label: '목표 주가 수익',
                     accelerator: 'CmdOrCtrl+2',
+                    click: () => mainWindow && mainWindow.webContents.executeJavaScript("window.switchMainTab && window.switchMainTab('profit')")
+                },
+                {
+                    label: '전략 실험실',
+                    accelerator: 'CmdOrCtrl+3',
                     click: () => mainWindow && mainWindow.webContents.executeJavaScript("window.switchMainTab && window.switchMainTab('lab')")
                 },
                 {
                     label: '손익 비대칭성 가이드',
-                    accelerator: 'CmdOrCtrl+3',
+                    accelerator: 'CmdOrCtrl+4',
                     click: () => mainWindow && mainWindow.webContents.executeJavaScript("window.switchMainTab && window.switchMainTab('guide')")
                 },
                 { type: 'separator' },

@@ -306,18 +306,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         editMenu.addItem(withTitle: "붙여넣기", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "전체 선택", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
-        // 4) 보기 메뉴 (탭 빠른 이동 Cmd+1/2/3 포함)
+        // 4) 보기 메뉴 (탭 빠른 이동 Cmd+1/2/3/4 포함)
         let viewMenuItem = NSMenuItem()
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: "보기")
         viewMenuItem.submenu = viewMenu
 
-        let tab1Item = viewMenu.addItem(withTitle: "실전 시뮬레이터", action: #selector(switchToSimulatorTab), keyEquivalent: "1")
+        let tab1Item = viewMenu.addItem(withTitle: "실전 손실복구", action: #selector(switchToSimulatorTab), keyEquivalent: "1")
         tab1Item.target = self
-        let tab2Item = viewMenu.addItem(withTitle: "전략 실험실", action: #selector(switchToLabTab), keyEquivalent: "2")
+        let tab2Item = viewMenu.addItem(withTitle: "목표 주가 수익", action: #selector(switchToProfitTab), keyEquivalent: "2")
         tab2Item.target = self
-        let tab3Item = viewMenu.addItem(withTitle: "손익 비대칭성 가이드", action: #selector(switchToGuideTab), keyEquivalent: "3")
+        let tab3Item = viewMenu.addItem(withTitle: "전략 실험실", action: #selector(switchToLabTab), keyEquivalent: "3")
         tab3Item.target = self
+        let tab4Item = viewMenu.addItem(withTitle: "손익 비대칭성 가이드", action: #selector(switchToGuideTab), keyEquivalent: "4")
+        tab4Item.target = self
 
         viewMenu.addItem(NSMenuItem.separator())
 
@@ -349,6 +351,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc private func switchToSimulatorTab() {
         webView.evaluateJavaScript("window.switchMainTab && window.switchMainTab('simulator')")
+    }
+
+    @objc private func switchToProfitTab() {
+        webView.evaluateJavaScript("window.switchMainTab && window.switchMainTab('profit')")
     }
 
     @objc private func switchToLabTab() {

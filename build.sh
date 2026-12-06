@@ -10,7 +10,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="손실복구 시뮬레이터"
-VERSION="2.1"
+VERSION="2.2"
 EXECUTABLE_NAME="LossRecoverySimulator"
 APP_BUNDLE="$PROJECT_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
