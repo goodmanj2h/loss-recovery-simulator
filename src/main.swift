@@ -133,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             backing: .buffered,
             defer: false
         )
-        window.title = "손실복구 시뮬레이터 — 주식 원금 복구 & 전략 계산기"
+        window.title = "Rebound — 손실복구 시뮬레이터"
         window.minSize = NSSize(width: 640, height: 640)
         window.setFrameAutosaveName("LossRecoverySimulatorMainWindowV2")
         window.center()
@@ -388,7 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let info = detectBioAvailability()
         let ctx = LAContext()
         ctx.localizedCancelTitle = "비밀번호 입력"
-        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "손실복구 시뮬레이터 클라우드 금고 잠금을 해제합니다.") { [weak self] success, evalError in
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Rebound 클라우드 금고 잠금을 해제합니다.") { [weak self] success, evalError in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if !success {
@@ -526,7 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     ) async {
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "손실복구 시뮬레이터"
+        alert.messageText = "Rebound"
         alert.informativeText = message
         alert.addButton(withTitle: "확인")
         alert.runModal()
@@ -558,13 +558,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         appMenuItem.submenu = appMenu
 
         appMenu.addItem(
-            withTitle: "손실복구 시뮬레이터 정보",
+            withTitle: "Rebound 정보",
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(
-            withTitle: "손실복구 시뮬레이터 가리기",
+            withTitle: "Rebound 가리기",
             action: #selector(NSApplication.hide(_:)),
             keyEquivalent: "h"
         )
@@ -576,7 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         hideOthersItem.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "모두 보기", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(withTitle: "손실복구 시뮬레이터 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Rebound 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         // 2) 파일 메뉴
         let fileMenuItem = NSMenuItem()

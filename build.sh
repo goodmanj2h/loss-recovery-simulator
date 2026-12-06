@@ -9,8 +9,8 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_NAME="손실복구 시뮬레이터"
-VERSION="4.7"
+APP_NAME="Rebound"
+VERSION="4.8"
 EXECUTABLE_NAME="LossRecoverySimulator"
 APP_BUNDLE="$PROJECT_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -20,7 +20,7 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 DIST_MACOS_DIR="$PROJECT_DIR/dist/macos"
 DIST_WEB_DIR="$PROJECT_DIR/dist/web"
 WIN_WEB_DIR="$PROJECT_DIR/desktop-win/web"
-DMG_PATH="$DIST_MACOS_DIR/손실복구_시뮬레이터_v${VERSION}_macOS_Universal.dmg"
+DMG_PATH="$DIST_MACOS_DIR/Rebound_v${VERSION}_macOS_Universal.dmg"
 
 TMP_DIR="$(mktemp -d)"
 cleanup() {
@@ -116,24 +116,24 @@ cp -a "$STAGE_APP" "$DMG_STAGE/"
 ln -s /Applications "$DMG_STAGE/Applications"
 
 cat <<'EOF' > "$DMG_STAGE/처음_실행_및_보안안내.txt"
-[손실복구 시뮬레이터 v2.1 설치 및 보안 안내]
+[Rebound v4.8 설치 및 보안 안내]
 
 1. 설치 방법
-   - '손실복구 시뮬레이터.app'을 'Applications' 폴더로 끌어다 놓으세요.
+   - 'Rebound.app'을 'Applications' 폴더로 끌어다 놓으세요.
 
 2. 다른 MacBook에서 처음 실행할 때 경고가 뜨는 경우
    - Apple 유료 공증 인증서 없이 개인 배포된 앱은 macOS Gatekeeper가 최초 1회 확인을 요청할 수 있습니다.
    - 방법 A: 앱 아이콘을 우클릭(Control+클릭) -> [열기] 선택 -> [열기] 클릭
    - 방법 B: [시스템 설정] -> [개인정보 보호 및 보안] -> 하단 '확인 없이 열기' 클릭
 
-3. 안심 보안 설계 (Zero-Network)
-   - 이 앱은 인터넷 통신을 일절 하지 않으며(connect-src 'none'),
-     저장된 시나리오는 Apple CryptoKit AES-256-GCM으로 내 Mac에만 암호화 보관됩니다.
+3. 안심 보안 설계 (Zero-Knowledge E2EE)
+   - 보유 종목과 시나리오는 Apple CryptoKit AES-256-GCM으로 내 Mac에만 암호화 보관되며,
+     클라우드 동기화 시에도 기기 내 PBKDF2 + AES-256-GCM 암호문만 전송됩니다.
 EOF
 
 rm -f "$DMG_PATH"
 hdiutil create \
-    -volname "손실복구 시뮬레이터 v${VERSION}" \
+    -volname "Rebound v${VERSION}" \
     -srcfolder "$DMG_STAGE" \
     -ov -format UDZO \
     "$DMG_PATH" >/dev/null

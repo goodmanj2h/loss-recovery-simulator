@@ -1,7 +1,7 @@
 {
   "name": "loss-recovery-simulator",
-  "version": "4.7.0",
-  "description": "손실복구 시뮬레이터 — 주식 원금 복구 & 전략 계산기 (Zero-Network 오프라인 보안 에디션)",
+  "version": "4.8.0",
+  "description": "Rebound — 손실 이후의 반등, 주식 원금 복구 & 전략 시뮬레이터",
   "main": "main.js",
   "author": "Jake",
   "license": "MIT",
@@ -16,7 +16,7 @@
   },
   "build": {
     "appId": "com.jake.loss-recovery-simulator",
-    "productName": "LossRecoverySimulator",
+    "productName": "Rebound",
     "copyright": "Copyright © 2026 Jake",
     "directories": {
       "output": "../dist/windows"
@@ -29,7 +29,7 @@
     ],
     "win": {
       "icon": "assets/icon.ico",
-      "artifactName": "LossRecoverySimulator_v${version}_Windows_x64.${ext}"
+      "artifactName": "Rebound_v${version}_Windows_x64.${ext}"
     },
     "nsis": {
       "oneClick": false,

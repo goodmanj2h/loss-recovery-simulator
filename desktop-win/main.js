@@ -26,9 +26,9 @@ function isAllowedStockUrl(rawUrl) {
     }
 }
 
-// 사용자 데이터 저장 경로 (Windows: %APPDATA%\LossRecoverySimulator)
+// 사용자 데이터 저장 경로 (기존 %APPDATA%\LossRecoverySimulator 경로 100% 보존)
 function getStoragePaths() {
-    const dir = app.getPath('userData');
+    const dir = path.join(app.getPath('appData'), 'LossRecoverySimulator');
     return {
         dir,
         keyFile: path.join(dir, 'master.key.enc'),
@@ -114,7 +114,7 @@ function createWindow() {
         height: 880,
         minWidth: 640,
         minHeight: 640,
-        title: '손실복구 시뮬레이터 — 주식 원금 복구 & 전략 계산기',
+        title: 'Rebound — 손실복구 시뮬레이터',
         backgroundColor: '#f8fafc',
         icon: path.join(__dirname, 'assets', 'icon.png'),
         webPreferences: {
