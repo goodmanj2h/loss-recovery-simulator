@@ -1436,6 +1436,7 @@
                 curPrice: profitCurPrice,
                 targetPrice: profitTargetPrice,
                 taxEnabled: Boolean(document.getElementById('toggleProfitTax')?.checked),
+                curTaxEnabled: Boolean(document.getElementById('toggleProfitCurTax')?.checked),
                 feePct: document.getElementById('profitFeePct')?.value || '',
                 usTaxEnabled: Boolean(document.getElementById('toggleUsTax')?.checked),
                 fxRate: document.getElementById('profitFxRate')?.value || ''
@@ -1517,13 +1518,15 @@
             if (tgtEl) tgtEl.value = formatInputAmountOrEmpty(Number(p.targetPrice) || 0);
 
             const taxToggle = document.getElementById('toggleProfitTax');
+            const curTaxToggle = document.getElementById('toggleProfitCurTax');
             const taxBox = document.getElementById('profitTaxBox');
             const feeInput = document.getElementById('profitFeePct');
             const usToggle = document.getElementById('toggleUsTax');
             const fxRow = document.getElementById('usTaxFxRow');
             const fxInput = document.getElementById('profitFxRate');
             if (taxToggle) taxToggle.checked = Boolean(p.taxEnabled);
-            if (taxBox) taxBox.classList.toggle('hidden', !Boolean(p.taxEnabled));
+            if (curTaxToggle) curTaxToggle.checked = Boolean(p.curTaxEnabled);
+            if (taxBox) taxBox.classList.toggle('hidden', !(Boolean(p.taxEnabled) || Boolean(p.curTaxEnabled)));
             if (feeInput) feeInput.value = p.feePct || '';
             if (usToggle) usToggle.checked = Boolean(p.usTaxEnabled);
             if (fxRow) fxRow.classList.toggle('hidden', !Boolean(p.usTaxEnabled));
@@ -2514,12 +2517,35 @@
         const curPrice = Math.max(0, parseCleanNumber(document.getElementById('profitCurPrice').value, 0));
         const targetPrice = Math.max(0, parseCleanNumber(document.getElementById('profitTargetPrice').value, 0));
 
-        const taxEnabled = document.getElementById('toggleProfitTax').checked;
+        const targetTaxEnabled = document.getElementById('toggleProfitTax').checked;
+        const curTaxEnabled = Boolean(document.getElementById('toggleProfitCurTax')?.checked);
         const feePctInput = document.getElementById('profitFeePct').value;
         const feePct = feePctInput === '' ? 0.20 : Math.max(0, parseCleanNumber(feePctInput, 0.20));
         const usTaxEnabled = document.getElementById('toggleUsTax').checked;
         const fxRaw = parseCleanNumber(document.getElementById('profitFxRate').value, 0);
         const fxRate = fxRaw > 0 ? fxRaw : getActiveFxRate();
+
+        const isTargetMode = buyPrice > 0 && shares > 0 && targetPrice > 0;
+        const isCurrentOnlyMode = buyPrice > 0 && shares > 0 && targetPrice <= 0 && curPrice > 0;
+        const isReady = isTargetMode || isCurrentOnlyMode;
+        const effectivePrice = isTargetMode ? targetPrice : (isCurrentOnlyMode ? curPrice : 0);
+        const effectiveTaxEnabled = isTargetMode ? targetTaxEnabled : curTaxEnabled;
+
+        // 현재가 세금·수수료 요약 배지 및 제비용 설정 박스 동기화
+        const curTaxSummaryEl = document.getElementById('profitCurTaxSummary');
+        if (curTaxSummaryEl) {
+            if (curTaxEnabled) {
+                curTaxSummaryEl.textContent = `세후 적용 (수수료 ${feePct}%${usTaxEnabled ? ' + 양도세 22%' : ''})`;
+                curTaxSummaryEl.className = 'px-1.5 py-0.5 rounded bg-amber-100 text-[10px] font-bold text-amber-800';
+            } else {
+                curTaxSummaryEl.textContent = '세전 평가';
+                curTaxSummaryEl.className = 'px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold text-slate-500';
+            }
+        }
+        const profitTaxBoxEl = document.getElementById('profitTaxBox');
+        if (profitTaxBoxEl) {
+            profitTaxBoxEl.classList.toggle('hidden', !(targetTaxEnabled || curTaxEnabled));
+        }
 
         // 1) 입력란 우측 읽기 쉬운 보조 표시
         document.getElementById('profitBuyPriceReadable').textContent = buyPrice > 0
@@ -2565,46 +2591,104 @@
         refreshAllReadableHints();
 
         // 목표 주가별 수익 시나리오 표 갱신 (평단가와 주식 수만 있어도 바로 표가 채워짐)
-        renderProfitScenarioTable({ buyPrice, shares, curPrice, taxEnabled, feePct, usTaxEnabled, fxRate, targetPrice });
+        renderProfitScenarioTable({ buyPrice, shares, curPrice, taxEnabled: targetTaxEnabled, feePct, usTaxEnabled, fxRate, targetPrice });
 
-        // 세금 반영 배지 표시
-        document.getElementById('profitTaxAppliedBadge').classList.toggle('hidden', !taxEnabled);
+        // 세금 반영 배지 표시 (현재가 전용 모드에서는 세전/세후 상태를 명확히 표시)
+        const taxBadgeEl = document.getElementById('profitTaxAppliedBadge');
+        if (taxBadgeEl) {
+            if (isCurrentOnlyMode) {
+                taxBadgeEl.classList.remove('hidden');
+                if (effectiveTaxEnabled) {
+                    taxBadgeEl.textContent = '세후 실수령';
+                    taxBadgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/40';
+                } else {
+                    taxBadgeEl.textContent = '세전 평가';
+                    taxBadgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-700/80 text-slate-200 border border-slate-500/60';
+                }
+            } else if (isTargetMode) {
+                taxBadgeEl.textContent = '세후 순수익';
+                taxBadgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/40';
+                taxBadgeEl.classList.toggle('hidden', !effectiveTaxEnabled);
+            } else {
+                taxBadgeEl.textContent = '세후 순수익';
+                taxBadgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/40';
+                taxBadgeEl.classList.toggle('hidden', !targetTaxEnabled);
+            }
+        }
 
-        const isReady = buyPrice > 0 && shares > 0 && targetPrice > 0;
+        const heroSubtitleEl = document.getElementById('profitHeroSubtitle');
+        const pctLabelEl = document.getElementById('profitPctLabel');
+        const finalValLabelEl = document.getElementById('profitFinalValLabel');
+        const fromCurLabelEl = document.getElementById('profitFromCurLabel');
+        const barChartTitleEl = document.getElementById('profitBarChartTitle');
+        const lineChartTitleEl = document.getElementById('profitLineChartTitle');
+        const elFinalVal = document.getElementById('profitFinalVal');
+        const elFromCurPct = document.getElementById('profitFromCurPct');
         const profitKrwEl = document.getElementById('profitKrwHint');
+
         if (!isReady) {
+            if (heroSubtitleEl) heroSubtitleEl.textContent = '가정 목표 주가 도달 시 예상 수익 금액';
+            if (pctLabelEl) pctLabelEl.textContent = '예상 수익률';
+            if (finalValLabelEl) finalValLabelEl.textContent = '최종 예상 평가금';
+            if (fromCurLabelEl) fromCurLabelEl.textContent = '현재가 대비 상승';
+            if (barChartTitleEl) barChartTitleEl.textContent = '투자 원금 vs 예상 수익금';
+            if (lineChartTitleEl) lineChartTitleEl.textContent = '주가 구간별 예상 평가 자산';
+
             document.getElementById('profitTierBadge').textContent = '입력 대기';
             document.getElementById('profitTierBadge').className = 'px-2.5 py-0.5 rounded-full text-xs font-bold border bg-slate-700/80 text-slate-300 border-slate-600';
             document.getElementById('profitNetAmount').textContent = '+0원';
             document.getElementById('profitNetAmount').className = 'fluid-hero-num font-black text-emerald-400 tracking-tight mt-1';
             if (profitKrwEl) profitKrwEl.classList.add('hidden');
-            document.getElementById('profitExactAmount').textContent = '평단가 · 주식 수 · 가정 목표 주가를 입력하세요';
+            document.getElementById('profitExactAmount').textContent = '평단가 · 주식 수 · 현재 주가(또는 목표 주가)를 입력하세요';
             document.getElementById('profitNetPct').textContent = '+0.00%';
             document.getElementById('profitNetPct').className = 'fluid-sub-num font-black text-amber-300 mt-0.5';
             document.getElementById('profitMultiplier').textContent = '원금의 0.00배';
             document.getElementById('profitSummaryCost').textContent = formatMoney(buyPrice * shares);
-            document.getElementById('profitFinalVal').textContent = formatMoney(0);
+            if (elFinalVal) {
+                elFinalVal.textContent = formatMoney(0);
+                elFinalVal.className = 'fluid-metric-num font-extrabold text-emerald-300 mt-0.5 break-keep';
+            }
             document.getElementById('profitTotalTax').textContent = formatMoney(0);
-            document.getElementById('profitFromCurPct').textContent = '-';
-            document.getElementById('profitChartPointLabel').textContent = '목표가 대기';
+            if (elFromCurPct) {
+                elFromCurPct.textContent = '-';
+                elFromCurPct.className = 'fluid-metric-num font-extrabold text-sky-300 mt-0.5 break-keep';
+            }
+            document.getElementById('profitChartPointLabel').textContent = '현재가 · 목표가 대기';
 
             updatePartialProfitUI(0, 0, 0, 0);
-            renderProfitFxPanel(buyPrice, shares, targetPrice, null);
-            renderProfitCharts(buyPrice, shares, targetPrice, null);
+            renderProfitFxPanel(buyPrice, shares, 0, null, { taxEnabled: effectiveTaxEnabled, isCurrentOnlyMode: false });
+            renderProfitCharts(buyPrice, shares, 0, null, { isCurrentOnlyMode: false });
             return;
         }
 
-        // 2) 핵심 수익 계산
+        // 2) 핵심 수익 계산 (STEP 2 목표 주가가 있으면 목표가 기준, 없으면 STEP 1 현재가 기준)
         const calc = calculateTargetProfit({
-            buyPrice, shares, curPrice, targetPrice,
-            taxEnabled, feePct, usTaxEnabled, fxRate,
+            buyPrice, shares, curPrice, targetPrice: effectivePrice,
+            taxEnabled: effectiveTaxEnabled, feePct, usTaxEnabled, fxRate,
             currency: state.currency
         });
 
         const tier = getProfitTierInfo(calc.netReturnPct);
         const tierBadge = document.getElementById('profitTierBadge');
-        tierBadge.textContent = tier.label;
+        tierBadge.textContent = isCurrentOnlyMode ? `현재 기준 · ${tier.label}` : tier.label;
         tierBadge.className = `px-2.5 py-0.5 rounded-full text-xs font-bold border ${tier.badgeClass}`;
+
+        if (heroSubtitleEl) {
+            heroSubtitleEl.textContent = isCurrentOnlyMode
+                ? (effectiveTaxEnabled
+                    ? '현재 주가 매도 시 세후 순손익 (목표가 입력 시 자동 전환)'
+                    : '현재 주가 기준 평가 손익 (목표가 입력 시 자동 전환)')
+                : '가정 목표 주가 도달 시 예상 수익 금액';
+        }
+        if (pctLabelEl) pctLabelEl.textContent = isCurrentOnlyMode ? '현재 수익률' : '예상 수익률';
+        if (finalValLabelEl) {
+            finalValLabelEl.textContent = isCurrentOnlyMode
+                ? (effectiveTaxEnabled ? '현재 매도 실수령액' : '현재 평가 금액')
+                : '최종 예상 평가금';
+        }
+        if (fromCurLabelEl) fromCurLabelEl.textContent = isCurrentOnlyMode ? '평단 대비 등락 (세전)' : '현재가 대비 상승';
+        if (barChartTitleEl) barChartTitleEl.textContent = isCurrentOnlyMode ? '투자 원금 vs 현재 평가 손익' : '투자 원금 vs 예상 수익금';
+        if (lineChartTitleEl) lineChartTitleEl.textContent = isCurrentOnlyMode ? '주가 구간별 평가 자산' : '주가 구간별 예상 평가 자산';
 
         const netSign = calc.netProfit >= 0 ? '+' : '-';
         const elNetAmt = document.getElementById('profitNetAmount');
@@ -2617,9 +2701,15 @@
             const exactNetText = state.currency === 'USD'
                 ? `${netSign}$${Math.abs(calc.netProfit).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                 : `${netSign}${Math.round(Math.abs(calc.netProfit)).toLocaleString('ko-KR')}원`;
-            document.getElementById('profitExactAmount').textContent = taxEnabled
-                ? `정확한 세후 순수익 ${exactNetText} (세전 ${calc.grossProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(calc.grossProfit))})`
-                : `정확한 예상 수익 ${exactNetText}`;
+            if (isCurrentOnlyMode) {
+                document.getElementById('profitExactAmount').textContent = effectiveTaxEnabled
+                    ? `정확한 현재 세후 순손익 ${exactNetText} (세전 ${calc.grossProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(calc.grossProfit))})`
+                    : `정확한 현재 평가 손익 ${exactNetText} (STEP 2 목표 주가 입력 시 예상 수익 자동 전환)`;
+            } else {
+                document.getElementById('profitExactAmount').textContent = effectiveTaxEnabled
+                    ? `정확한 세후 순수익 ${exactNetText} (세전 ${calc.grossProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(calc.grossProfit))})`
+                    : `정확한 예상 수익 ${exactNetText}`;
+            }
         }
 
         const elNetPct = document.getElementById('profitNetPct');
@@ -2628,21 +2718,33 @@
 
         document.getElementById('profitMultiplier').textContent = `원금의 ${calc.multiplier.toFixed(2)}배`;
         document.getElementById('profitSummaryCost').textContent = formatMoney(calc.totalCost);
-        document.getElementById('profitFinalVal').textContent = formatMoney(calc.netFinalVal);
+        if (elFinalVal) {
+            elFinalVal.textContent = formatMoney(calc.netFinalVal);
+            elFinalVal.className = `fluid-metric-num font-extrabold mt-0.5 break-keep ${calc.netProfit >= 0 ? 'text-emerald-300' : 'text-rose-300'}`;
+        }
         document.getElementById('profitTotalTax').textContent = formatMoney(calc.totalTaxAndFee);
-        document.getElementById('profitFromCurPct').textContent = calc.fromCurPct !== null
-            ? `${calc.fromCurPct >= 0 ? '+' : ''}${calc.fromCurPct.toFixed(1)}%`
-            : '현재가 미입력';
+
+        if (elFromCurPct) {
+            if (isCurrentOnlyMode) {
+                elFromCurPct.textContent = `${calc.grossReturnPct >= 0 ? '+' : ''}${calc.grossReturnPct.toFixed(1)}%`;
+                elFromCurPct.className = `fluid-metric-num font-extrabold mt-0.5 break-keep ${calc.grossReturnPct >= 0 ? 'text-emerald-300' : 'text-rose-400'}`;
+            } else {
+                elFromCurPct.textContent = calc.fromCurPct !== null
+                    ? `${calc.fromCurPct >= 0 ? '+' : ''}${calc.fromCurPct.toFixed(1)}%`
+                    : '현재가 미입력';
+                elFromCurPct.className = `fluid-metric-num font-extrabold mt-0.5 break-keep ${calc.fromCurPct !== null && calc.fromCurPct < 0 ? 'text-rose-400' : 'text-sky-300'}`;
+            }
+        }
 
         document.getElementById('profitChartPointLabel').textContent =
-            `${formatUnitPrice(targetPrice)} (${calc.netReturnPct >= 0 ? '+' : ''}${calc.netReturnPct.toFixed(1)}%)`;
+            `${isCurrentOnlyMode ? '현재가' : '목표가'} ${formatUnitPrice(effectivePrice)} (${calc.netReturnPct >= 0 ? '+' : ''}${calc.netReturnPct.toFixed(1)}%)`;
 
         // 3) 분할 익절 & USD 원화 환산 패널 갱신
         updatePartialProfitUI(calc.totalCost, calc.netFinalVal, calc.netProfit, shares);
-        renderProfitFxPanel(buyPrice, shares, targetPrice, calc);
+        renderProfitFxPanel(buyPrice, shares, effectivePrice, calc, { taxEnabled: effectiveTaxEnabled, isCurrentOnlyMode });
 
         // 4) 차트 2종 갱신
-        renderProfitCharts(buyPrice, shares, targetPrice, calc);
+        renderProfitCharts(buyPrice, shares, effectivePrice, calc, { isCurrentOnlyMode });
         if (activeSource !== 'init' && activeSource !== 'restore' && activeSource !== 'privacy') {
             scheduleSessionAutoSave();
         }
@@ -2738,8 +2840,9 @@
     };
 
     /** 목표 주가 수익 차트 2종(원금 vs 수익금 막대 + 주가별 성장 곡선)을 렌더링합니다. */
-    function renderProfitCharts(buyPrice, shares, targetPrice, calc) {
+    function renderProfitCharts(buyPrice, shares, targetPrice, calc, options = {}) {
         if (typeof Chart === 'undefined') return;
+        const isCurrentOnlyMode = Boolean(options.isCurrentOnlyMode);
 
         // 대기 상태(0값)일 때 Chart.js가 ±1원 범위로 자동 축척하여 '1원, 1원, 0원, -1원'처럼
         // 중복 눈금을 출력하는 현상을 막기 위해 대기 축 범위를 정리합니다.
@@ -2752,9 +2855,12 @@
             return formatMoney(v);
         };
 
-        // 차트 A: 투자 원금 vs 예상 순수익 막대 비교
+        // 차트 A: 투자 원금 vs 예상(또는 현재) 순손익 막대 비교
         const barCanvas = document.getElementById('profitBarChart');
         if (barCanvas) {
+            const barLabels = isCurrentOnlyMode
+                ? ['투자 원금', calc && calc.netProfit < 0 ? '현재 평가손실' : '현재 순수익', '현재 평가액']
+                : ['투자 원금', calc && calc.netProfit < 0 ? '예상 손실' : '예상 순수익', '최종 평가액'];
             const barVals = calc
                 ? [Math.round(calc.totalCost), Math.round(calc.netProfit), Math.round(calc.netFinalVal)]
                 : [0, 0, 0];
@@ -2764,7 +2870,7 @@
                 charts.profitBar = new Chart(barCanvas, {
                     type: 'bar',
                     data: {
-                        labels: ['투자 원금', '예상 순수익', '최종 평가액'],
+                        labels: barLabels,
                         datasets: [{
                             data: barVals,
                             backgroundColor: ['#64748b', gainColor, '#4f46e5'],
@@ -2794,6 +2900,7 @@
                     }
                 });
             } else {
+                charts.profitBar.data.labels = barLabels;
                 charts.profitBar.data.datasets[0].data = barVals;
                 charts.profitBar.data.datasets[0].backgroundColor = ['#64748b', gainColor, '#4f46e5'];
                 charts.profitBar.options.scales.y.min = idleMin;
@@ -2802,13 +2909,16 @@
             }
         }
 
-        // 차트 B: 평단가 ~ 목표 주가*1.3 구간별 예상 평가 자산 선 그래프
+        // 차트 B: 평단가 ~ 목표(또는 현재) 주가 구간별 예상 평가 자산 선 그래프
         const lineCanvas = document.getElementById('profitLineChart');
         if (lineCanvas) {
             const lineLabels = [];
             const valSeries = [];
             const costSeries = [];
             const highlightSeries = [];
+            const pointLabel = isCurrentOnlyMode ? '현재가 위치' : '목표가 위치';
+            const lineValueLabel = isCurrentOnlyMode ? '평가 금액' : '예상 평가 금액';
+            const highlightColor = calc && calc.netProfit < 0 ? '#f43f5e' : '#10b981';
 
             if (calc && buyPrice > 0 && shares > 0 && targetPrice > 0) {
                 const totalCost = buyPrice * shares;
@@ -2848,17 +2958,17 @@
                         labels: lineLabels,
                         datasets: [
                             {
-                                label: '목표가 위치',
+                                label: pointLabel,
                                 data: highlightSeries,
                                 borderColor: '#ffffff',
-                                backgroundColor: '#10b981',
+                                backgroundColor: highlightColor,
                                 borderWidth: 2.5,
                                 pointRadius: 7,
                                 pointHoverRadius: 9,
                                 showLine: false
                             },
                             {
-                                label: '예상 평가 금액',
+                                label: lineValueLabel,
                                 data: valSeries,
                                 borderColor: '#10b981',
                                 backgroundColor: 'rgba(16, 185, 129, 0.12)',
@@ -2902,7 +3012,10 @@
                 });
             } else {
                 charts.profitLine.data.labels = lineLabels;
+                charts.profitLine.data.datasets[0].label = pointLabel;
+                charts.profitLine.data.datasets[0].backgroundColor = highlightColor;
                 charts.profitLine.data.datasets[0].data = highlightSeries;
+                charts.profitLine.data.datasets[1].label = lineValueLabel;
                 charts.profitLine.data.datasets[1].data = valSeries;
                 charts.profitLine.data.datasets[2].data = costSeries;
                 charts.profitLine.options.scales.y.min = idleMin;
@@ -4467,11 +4580,15 @@
     }
 
     /** 목표 주가 수익 탭의 USD 원화 체감 & 매도 환율 시뮬레이션 비교 카드를 렌더링합니다. */
-    function renderProfitFxPanel(buyPrice, shares, targetPrice, calc) {
+    function renderProfitFxPanel(buyPrice, shares, targetPrice, calc, options = {}) {
         const krwHintEl = document.getElementById('profitKrwHint');
         const barKrwEl = document.getElementById('profitFxBarKrwText');
         const compCard = document.getElementById('profitFxComparisonCard');
         const isUsd = state.currency === 'USD';
+        const isCurrentOnlyMode = Boolean(options.isCurrentOnlyMode);
+        const taxEnabled = typeof options.taxEnabled === 'boolean'
+            ? options.taxEnabled
+            : document.getElementById('toggleProfitTax').checked;
 
         if (!isUsd) {
             if (krwHintEl) krwHintEl.classList.add('hidden');
@@ -4480,14 +4597,13 @@
 
         if (!calc || buyPrice <= 0 || shares <= 0 || targetPrice <= 0) {
             if (krwHintEl) krwHintEl.classList.add('hidden');
-            if (barKrwEl) barKrwEl.textContent = '평단가·수량·목표가를 입력하면 원화 실질 예상 순수익이 자동 계산됩니다.';
+            if (barKrwEl) barKrwEl.textContent = '평단가·수량·현재가(또는 목표가)를 입력하면 원화 실질 손익이 자동 계산됩니다.';
             if (compCard && state.profitFxSimOpen) {
-                compCard.innerHTML = '<div class="text-slate-400">평단가·수량·목표 주가를 먼저 입력하세요.</div>';
+                compCard.innerHTML = '<div class="text-slate-400">평단가·수량·현재가(또는 목표 주가)를 먼저 입력하세요.</div>';
             }
             return;
         }
 
-        const taxEnabled = document.getElementById('toggleProfitTax').checked;
         const feePctInput = document.getElementById('profitFeePct').value;
         const feePct = feePctInput === '' ? 0.20 : Math.max(0, parseCleanNumber(feePctInput, 0.20));
         const usTaxEnabled = document.getElementById('toggleUsTax').checked;
@@ -4504,12 +4620,17 @@
         });
 
         const krwSign = fxAdj.krwNetProfit >= 0 ? '+' : '-';
+        const taxLabel = taxEnabled ? '세후 ' : '세전 ';
         if (krwHintEl) {
-            krwHintEl.textContent = `원화 체감 ${krwSign}${formatMoney(Math.abs(fxAdj.krwNetProfit), 'KRW')} (1 USD = ${formatUnitPrice(fxAdj.effectiveSellFx, 'KRW')} 기준 · 원화 수익률 ${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)`;
+            krwHintEl.textContent = isCurrentOnlyMode
+                ? `원화 현재 체감 ${krwSign}${formatMoney(Math.abs(fxAdj.krwNetProfit), 'KRW')} (1 USD = ${formatUnitPrice(fxAdj.effectiveSellFx, 'KRW')} 기준 · ${taxLabel}원화 수익률 ${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)`
+                : `원화 체감 ${krwSign}${formatMoney(Math.abs(fxAdj.krwNetProfit), 'KRW')} (1 USD = ${formatUnitPrice(fxAdj.effectiveSellFx, 'KRW')} 기준 · ${taxLabel}원화 수익률 ${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)`;
             krwHintEl.classList.remove('hidden');
         }
         if (barKrwEl) {
-            barKrwEl.textContent = `원화 예상 세후 순수익 ≈ ${krwSign}${formatMoney(Math.abs(fxAdj.krwNetProfit), 'KRW')} (${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)`;
+            barKrwEl.textContent = isCurrentOnlyMode
+                ? `원화 현재 ${taxEnabled ? '세후 순손익' : '평가 손익'} ≈ ${krwSign}${formatMoney(Math.abs(fxAdj.krwNetProfit), 'KRW')} (${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)`
+                : `원화 예상 ${taxEnabled ? '세후 순수익' : '수익'} ≈ ${krwSign}${formatMoney(Math.abs(fxAdj.krwNetProfit), 'KRW')} (${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)`;
         }
 
         if (compCard && state.profitFxSimOpen) {
@@ -4521,8 +4642,8 @@
                     <strong>${escapeHTML(formatUnitPrice(fxAdj.effectiveBuyFx, 'KRW'))} → ${escapeHTML(formatUnitPrice(fxAdj.effectiveSellFx, 'KRW'))} (${fxSign}${fxAdj.fxChangePct.toFixed(1)}%)</strong>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
-                    <span class="text-slate-500">달러 세후 수익률 vs 원화 실질 수익률</span>
-                    <span>달러 <strong>+${calc.netReturnPct.toFixed(1)}%</strong> / 원화 <strong class="${fxAdj.krwNetReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%</strong></span>
+                    <span class="text-slate-500">달러 ${taxEnabled ? '세후 ' : '세전 '}수익률 vs 원화 실질 수익률</span>
+                    <span>달러 <strong>${calc.netReturnPct >= 0 ? '+' : ''}${calc.netReturnPct.toFixed(1)}%</strong> / 원화 <strong class="${fxAdj.krwNetReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%</strong></span>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 pt-1 border-t border-slate-100">
                     <span class="text-slate-500">환율 변동 영향(환차손익)</span>
@@ -4707,9 +4828,18 @@
         });
 
         document.getElementById('toggleProfitTax').addEventListener('change', (e) => {
-            document.getElementById('profitTaxBox').classList.toggle('hidden', !e.target.checked);
+            const curChecked = Boolean(document.getElementById('toggleProfitCurTax')?.checked);
+            document.getElementById('profitTaxBox').classList.toggle('hidden', !(e.target.checked || curChecked));
             updateProfitSimulator('taxToggle');
         });
+        const curTaxToggleEl = document.getElementById('toggleProfitCurTax');
+        if (curTaxToggleEl) {
+            curTaxToggleEl.addEventListener('change', (e) => {
+                const tgtChecked = Boolean(document.getElementById('toggleProfitTax')?.checked);
+                document.getElementById('profitTaxBox').classList.toggle('hidden', !(e.target.checked || tgtChecked));
+                updateProfitSimulator('curTaxToggle');
+            });
+        }
         document.getElementById('profitFeePct').addEventListener('input', () => updateProfitSimulator('fee'));
         document.querySelectorAll('.profit-fee-preset').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -4744,6 +4874,10 @@
                 const el = document.getElementById(id);
                 if (el) el.value = '';
             });
+            const curTaxEl = document.getElementById('toggleProfitCurTax');
+            if (curTaxEl) curTaxEl.checked = false;
+            const tgtChecked = Boolean(document.getElementById('toggleProfitTax')?.checked);
+            document.getElementById('profitTaxBox')?.classList.toggle('hidden', !tgtChecked);
             document.getElementById('profitTargetSlider').value = 0;
             updateProfitSimulator('reset');
             if (state.vaultLoaded) persistVault(true);

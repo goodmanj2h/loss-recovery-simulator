@@ -225,7 +225,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.6</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.7</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -873,10 +873,22 @@
                                 <span id="profitCurDiffReadable" class="text-[11px] font-semibold text-slate-500"></span>
                             </div>
                             <div class="relative">
-                                <input id="profitCurPrice" type="text" inputmode="decimal" value="" placeholder="현재가를 입력하면 현재가 대비 필요 상승률도 계산됩니다"
+                                <input id="profitCurPrice" type="text" inputmode="decimal" value="" placeholder="현재가를 입력하면 오른쪽에 현재 평가 손익·수익률이 바로 표시됩니다"
                                     data-readable="money"
                                     class="comma-num-input w-full pl-3 pr-10 py-2 text-sm font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                                 <span class="profit-unit-suffix absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">원</span>
+                            </div>
+                            <div class="mt-2.5 pt-2.5 border-t border-slate-100">
+                                <label class="flex items-center justify-between gap-2 cursor-pointer select-none">
+                                    <div class="min-w-0">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="text-xs font-bold text-slate-700">현재가 기준 세금 · 수수료 반영</span>
+                                            <span id="profitCurTaxSummary" class="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold text-slate-500">세전 평가</span>
+                                        </div>
+                                        <p class="text-[11px] text-slate-500 mt-0.5">체크 시 지금 매도했을 때의 세후 실수령 손익 계산 · 해제 시 단순 평가 손익</p>
+                                    </div>
+                                    <input id="toggleProfitCurTax" type="checkbox" class="w-4 h-4 accent-emerald-600 rounded cursor-pointer shrink-0">
+                                </label>
                             </div>
                         </div>
                     </div>
@@ -1058,14 +1070,14 @@
                                     <span id="profitTierBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-700/80 text-slate-300 border border-slate-600">입력 대기</span>
                                     <span id="profitTaxAppliedBadge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/40">세후 순수익</span>
                                 </div>
-                                <div class="text-xs text-slate-400">가정 목표 주가 도달 시 예상 수익 금액</div>
+                                <div id="profitHeroSubtitle" class="text-xs text-slate-400">가정 목표 주가 도달 시 예상 수익 금액</div>
                                 <div id="profitNetAmount" class="fluid-hero-num font-black text-emerald-400 tracking-tight mt-1">+0원</div>
                                 <div id="profitKrwHint" class="hidden text-xs font-bold text-sky-300 mt-1"></div>
                                 <div id="profitExactAmount" class="text-xs text-slate-400 mt-1">평단가 · 주식 수 · 목표 주가를 입력하세요</div>
                             </div>
 
                             <div class="w-full sm:w-auto sm:min-w-[180px] bg-slate-800/80 rounded-xl px-4 py-3 border border-slate-700/80 text-left sm:text-right">
-                                <div class="text-[11px] text-slate-400">예상 수익률</div>
+                                <div id="profitPctLabel" class="text-[11px] text-slate-400">예상 수익률</div>
                                 <div id="profitNetPct" class="fluid-sub-num font-black text-amber-300 mt-0.5">+0.00%</div>
                                 <div id="profitMultiplier" class="text-xs text-slate-300 mt-1">원금의 0.00배</div>
                             </div>
@@ -1078,7 +1090,7 @@
                                 <div id="profitSummaryCost" class="fluid-metric-num font-extrabold text-white mt-0.5 break-keep">0원</div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
-                                <div class="text-[11px] text-slate-400">최종 예상 평가금</div>
+                                <div id="profitFinalValLabel" class="text-[11px] text-slate-400">최종 예상 평가금</div>
                                 <div id="profitFinalVal" class="fluid-metric-num font-extrabold text-emerald-300 mt-0.5 break-keep">0원</div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
@@ -1086,7 +1098,7 @@
                                 <div id="profitTotalTax" class="fluid-metric-num font-extrabold text-amber-300 mt-0.5 break-keep">0원</div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
-                                <div class="text-[11px] text-slate-400">현재가 대비 상승</div>
+                                <div id="profitFromCurLabel" class="text-[11px] text-slate-400">현재가 대비 상승</div>
                                 <div id="profitFromCurPct" class="fluid-metric-num font-extrabold text-sky-300 mt-0.5 break-keep">-</div>
                             </div>
                         </div>
@@ -1096,7 +1108,7 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
                             <div class="flex items-center justify-between mb-2">
-                                <h3 class="text-xs font-extrabold text-slate-800">투자 원금 vs 예상 수익금</h3>
+                                <h3 id="profitBarChartTitle" class="text-xs font-extrabold text-slate-800">투자 원금 vs 예상 수익금</h3>
                                 <span class="text-[11px] text-slate-400">자산 성장 비교</span>
                             </div>
                             <div class="relative h-52">
@@ -1106,7 +1118,7 @@
 
                         <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
                             <div class="flex items-center justify-between mb-2">
-                                <h3 class="text-xs font-extrabold text-slate-800">주가 구간별 예상 평가 자산</h3>
+                                <h3 id="profitLineChartTitle" class="text-xs font-extrabold text-slate-800">주가 구간별 예상 평가 자산</h3>
                                 <span id="profitChartPointLabel" class="text-[11px] font-bold text-emerald-600">목표가 대기</span>
                             </div>
                             <div class="relative h-52">
