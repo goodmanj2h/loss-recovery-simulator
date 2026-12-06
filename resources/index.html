@@ -260,7 +260,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v4.6</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v4.7</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -315,6 +315,17 @@
                     </svg>
                     <span id="syncStatusDot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
                     <span id="labelSyncBtn">동기화</span>
+                </button>
+                <button id="btnHeaderPcQr" type="button" onclick="window.openPcQrModal()"
+                    title="PC에서 스마트폰으로 QR 코드 연동"
+                    class="hidden inline-flex shrink-0 whitespace-nowrap h-8 leading-none items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold transition-colors">
+                    <svg class="w-3.5 h-3.5 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9"/>
+                        <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9"/>
+                        <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9"/>
+                        <path d="M14 14H17V17H14V14ZM18 14H21V17H18V14ZM14 18H21V21H14V18Z" fill="currentColor"/>
+                    </svg>
+                    <span>폰 QR</span>
                 </button>
                 <button type="button" onclick="window.openSecurityModal()"
                     title="보안 및 개인정보 보호 검증 정보"
@@ -2447,7 +2458,7 @@
                                         <span>이미 가입한 기기가 있나요? · 6자리 코드 / QR로 3초 연결</span>
                                     </div>
                                     <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                                        PC(맥북) 등 로그인된 기기에서 <strong>[QR·6자리 코드 생성]</strong>을 눌러 나온 QR을 폰 카메라로 찍거나 6자리 숫자를 입력하면 이메일·비밀번호 없이 바로 동기화됩니다.
+                                        PC 화면의 <strong>[폰 QR]</strong>을 스마트폰 카메라로 찍거나 6자리 코드를 입력하면 바로 연동됩니다.
                                     </p>
                                 </div>
                             </div>
@@ -2599,14 +2610,14 @@
                             </button>
                         </div>
 
-                        <!-- 잠금 해제 완료(unlockedPassphrase 활성) 전용: 다른 기기 QR 연결 & 간편 잠금 설정 -->
+                        <!-- 잠금 해제 완료(unlockedPassphrase 활성) 전용: PC 전용 스마트폰 QR 연결 & 간편 잠금 설정 -->
                         <div id="syncUnlockedActionsBox" class="hidden space-y-3 pt-2 border-t border-slate-800">
-                            <!-- 1) 다른 기기 3초 QR / 6자리 코드 연결 -->
-                            <div class="rounded-xl bg-slate-800/80 border border-indigo-500/40 p-3 space-y-2.5">
+                            <!-- 1) PC 전용 스마트폰 QR / 6자리 코드 연결 -->
+                            <div id="syncPcQrSection" class="rounded-xl bg-slate-800/80 border border-indigo-500/40 p-3 space-y-2.5">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <div>
-                                        <div class="text-xs font-extrabold text-indigo-200">다른 기기(스마트폰 · PC) 3초 연결</div>
-                                        <p class="text-[10px] text-slate-400">이메일·비밀번호 입력 없이 1회용 보안 QR 또는 6자리 코드로 즉시 동기화합니다.</p>
+                                        <div class="text-xs font-extrabold text-indigo-200">스마트폰 카메라로 QR 스캔 (PC 전용)</div>
+                                        <p class="text-[10px] text-slate-400">PC에서 띄운 QR을 폰 카메라로 찍으면 스마트폰에서 앱이 바로 열려 자동 로그인·동기화됩니다.</p>
                                     </div>
                                     <button type="button" onclick="window.handleCreateDevicePairing()"
                                         class="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-extrabold whitespace-nowrap transition-colors">
@@ -2772,6 +2783,109 @@
             </button>
         </div>
     </nav>
+
+    <!-- ================================================================ -->
+    <!-- 앱 실행 시 최초 1회 가입자용 Face ID / 6자리 PIN 보안 잠금 게이트  -->
+    <!-- ================================================================ -->
+    <div id="appLockGateOverlay" class="hidden fixed inset-0 z-[70] bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+        <div class="max-w-sm w-full rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl p-5 sm:p-6 space-y-4 text-white my-auto">
+            <!-- 상단 브랜드 & 계정 배지 -->
+            <div class="text-center space-y-2">
+                <img src="./icons/icon-192.png" alt="손실복구 시뮬레이터" class="w-14 h-14 rounded-2xl mx-auto shadow-lg border border-slate-700 object-cover">
+                <div>
+                    <h2 class="text-base font-black tracking-tight text-white">손실복구 시뮬레이터</h2>
+                    <p class="text-[11px] text-slate-400 mt-0.5">본인 확인 후 자동 동기화로 시작합니다</p>
+                </div>
+                <div id="lockGateEmailText" class="inline-block px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-bold text-emerald-300 truncate max-w-full">
+                    -
+                </div>
+            </div>
+
+            <!-- 상태 알림 배너 -->
+            <div id="lockGateNotice" class="hidden"></div>
+
+            <!-- 방식 선택 탭 (생체인증 + PIN 모두 설정된 경우) -->
+            <div id="lockGateMethodSwitch" class="hidden grid grid-cols-2 rounded-xl bg-slate-800 p-1 border border-slate-700 gap-1">
+                <button id="lockGateTabBio" type="button" onclick="window.switchLockGateMethod('bio')"
+                    class="py-2 px-2 rounded-lg text-xs font-extrabold bg-emerald-500 text-slate-950 shadow-xs transition-all whitespace-nowrap">
+                    Face ID / Touch ID
+                </button>
+                <button id="lockGateTabPin" type="button" onclick="window.switchLockGateMethod('pin')"
+                    class="py-2 px-2 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all whitespace-nowrap">
+                    6자리 PIN
+                </button>
+            </div>
+
+            <!-- Face ID / Touch ID 원터치 패널 -->
+            <div id="lockGateBioPanel" class="hidden space-y-3 py-2 text-center">
+                <button id="lockGateBioBtn" type="button" onclick="window.handleLockGateBioUnlock()"
+                    class="w-full py-4 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 text-sm font-black shadow-lg inline-flex items-center justify-center gap-2.5 transition-all">
+                    <svg class="w-6 h-6 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 11V14M7.5 10.5C7.5 7.7 9.5 5.5 12 5.5C14.5 5.5 16.5 7.7 16.5 10.5M4.5 11.5C4.5 6.8 7.9 3 12 3C16.1 3 19.5 6.8 19.5 11.5M9.5 16.5C9.5 14.5 10.6 13 12 13C13.4 13 14.5 14.5 14.5 16.5C14.5 18.8 13.4 20.5 12 20.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    <span id="lockGateBioLabel">Face ID / Touch ID로 로그인</span>
+                </button>
+                <p class="text-[11px] text-slate-400 leading-relaxed">
+                    본인 확인 즉시 내 보유 종목과 최신 데이터가 자동 동기화됩니다.
+                </p>
+            </div>
+
+            <!-- 6자리 PIN 입력 + 3x4 숫자 키패드 패널 -->
+            <div id="lockGatePinPanel" class="space-y-3.5">
+                <div class="text-center space-y-2">
+                    <div id="lockGatePinTitle" class="text-xs font-bold text-slate-200">6자리 PIN 코드를 입력하세요</div>
+                    <input id="lockGatePinInput" type="password" inputmode="numeric" maxlength="6" autocomplete="off"
+                        class="sr-only" aria-label="6자리 PIN 입력">
+                    <div id="lockGatePinDots" class="flex items-center justify-center gap-3 py-1">
+                        <span data-pin-dot="0" class="w-3.5 h-3.5 rounded-full bg-slate-800 border-2 border-slate-600 transition-all"></span>
+                        <span data-pin-dot="1" class="w-3.5 h-3.5 rounded-full bg-slate-800 border-2 border-slate-600 transition-all"></span>
+                        <span data-pin-dot="2" class="w-3.5 h-3.5 rounded-full bg-slate-800 border-2 border-slate-600 transition-all"></span>
+                        <span data-pin-dot="3" class="w-3.5 h-3.5 rounded-full bg-slate-800 border-2 border-slate-600 transition-all"></span>
+                        <span data-pin-dot="4" class="w-3.5 h-3.5 rounded-full bg-slate-800 border-2 border-slate-600 transition-all"></span>
+                        <span data-pin-dot="5" class="w-3.5 h-3.5 rounded-full bg-slate-800 border-2 border-slate-600 transition-all"></span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2">
+                    <button type="button" onclick="window.pressLockGateDigit('1')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">1</button>
+                    <button type="button" onclick="window.pressLockGateDigit('2')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">2</button>
+                    <button type="button" onclick="window.pressLockGateDigit('3')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">3</button>
+                    <button type="button" onclick="window.pressLockGateDigit('4')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">4</button>
+                    <button type="button" onclick="window.pressLockGateDigit('5')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">5</button>
+                    <button type="button" onclick="window.pressLockGateDigit('6')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">6</button>
+                    <button type="button" onclick="window.pressLockGateDigit('7')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">7</button>
+                    <button type="button" onclick="window.pressLockGateDigit('8')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">8</button>
+                    <button type="button" onclick="window.pressLockGateDigit('9')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">9</button>
+                    <button type="button" onclick="window.clearLockGatePin()" class="h-12 rounded-2xl bg-slate-800/60 hover:bg-slate-700 border border-slate-700/80 text-xs font-bold text-slate-300 transition-colors">지우기</button>
+                    <button type="button" onclick="window.pressLockGateDigit('0')" class="h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 border border-slate-700 text-lg font-extrabold text-white transition-colors">0</button>
+                    <button type="button" onclick="window.backspaceLockGatePin()" aria-label="한 글자 지우기" class="h-12 rounded-2xl bg-slate-800/60 hover:bg-slate-700 border border-slate-700/80 text-sm font-bold text-slate-300 inline-flex items-center justify-center transition-colors">
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none">
+                            <path d="M9 6H19C20.1 6 21 6.9 21 8V16C21 17.1 20.1 18 19 18H9L3 12L9 6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                            <path d="M12.5 9.5L16.5 14.5M16.5 9.5L12.5 14.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 기존 긴 금고 비밀번호 폴백 영역 -->
+            <div id="lockGateRawPassBox" class="hidden space-y-2 pt-1">
+                <input id="lockGateRawPassInput" type="password" placeholder="기존 금고 비밀번호 입력"
+                    class="w-full min-w-0 px-3 py-2.5 text-sm font-bold bg-slate-800 text-white border border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder:text-slate-500">
+                <button type="button" onclick="window.handleLockGateRawPassUnlock()"
+                    class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition-colors">비밀번호로 열기</button>
+            </div>
+
+            <!-- 하단 보조 링크 -->
+            <div class="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-slate-800">
+                <button id="lockGateToggleRawBtn" type="button" onclick="window.toggleLockGateRawPass()" class="hover:text-slate-200 underline underline-offset-2">
+                    기존 비밀번호로 열기
+                </button>
+                <button type="button" onclick="window.dismissLockGateOffline()" class="hover:text-slate-200">
+                    오프라인으로 보기
+                </button>
+            </div>
+        </div>
+    </div>
 
     <!-- 핵심 계산·차트·네이티브 연동 & 오프라인 QR · 클라우드 E2EE 동기화 스크립트 -->
     <script src="./vendor/qrcode.js"></script>

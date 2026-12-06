@@ -37,6 +37,12 @@
     let isSyncBusy = false;
     let lastKnownRemoteUpdatedAt = '';
     let lastAutoPullCheckAt = 0;
+    let lockGateDismissedForBoot = false;
+    let lockGatePinBuffer = '';
+    let lockGateMethod = 'auto';
+    let lockGateRawPassOpen = false;
+    let isPairingHashInProgress = false;
+    let isLockGateBusy = false;
     let currentModalTab = 'cloud';
     let currentAuthMode = 'password';
 
@@ -788,9 +794,10 @@
                     email: userObj.email || ''
                 }
             });
+            lockGateDismissedForBoot = true;
             updateSyncUI();
             winRef.openSyncModal('cloud');
-            setModalNotice('이메일 본인인증 로그인이 완료되었습니다! 아래 금고 암호화 비밀번호를 입력해 동기화를 시작하세요.', 'success');
+            setModalNotice('이메일 본인인증 로그인이 완료되었습니다! 아래에서 6자리 PIN으로 시작하시면 다음부터 Face ID / PIN으로 자동 로그인됩니다.', 'success');
             return true;
         } catch (err) {
             winRef.openSyncModal('cloud');
@@ -1434,7 +1441,9 @@
         const pairSecret = {
             email: prep.email || sess.user.email,
             hashed_token: prep.hashed_token,
-            passphrase: unlockedPassphrase
+            passphrase: unlockedPassphrase,
+            // PC에 설정된 6자리 PIN 래핑 봉투(PBKDF2+AES-GCM 암호문)도 함께 전달해 스마트폰 재설정 불필요화
+            pinUnlock: persistedAuthState.pinUnlock || null
         };
         const encrypted = await encryptVaultPayload(pairSecret, `LRS-PAIR-KEY:${code6}`, KDF_ITERATIONS);
         const codeHash = await sha256Hex(`LRS-PAIR-ID:${code6}`);
@@ -1478,12 +1487,20 @@
             }
         });
         saveStoredSession(verifyRes);
+        let pinTransferred = false;
+        if (secret.pinUnlock && typeof secret.pinUnlock === 'object' && secret.pinUnlock.ciphertext) {
+            persistedAuthState.pinUnlock = secret.pinUnlock;
+            persistLocalAuthStateToVault();
+            pinTransferred = true;
+        }
         unlockedPassphrase = String(secret.passphrase);
+        lockGateDismissedForBoot = true;
         const syncResult = await syncNow(unlockedPassphrase, { uploadOnly: false });
         return {
             email: (verifyRes && verifyRes.user && verifyRes.user.email) || secret.email || '',
             stockCount: syncResult ? syncResult.stockCount : 0,
-            scenarioCount: syncResult ? syncResult.scenarioCount : 0
+            scenarioCount: syncResult ? syncResult.scenarioCount : 0,
+            pinTransferred
         };
     }
 
@@ -1493,6 +1510,7 @@
         const m = window.location.hash.match(/^#pair=(\d{6})$/);
         if (!m) return false;
         const code6 = m[1];
+        isPairingHashInProgress = true;
         try {
             if (window.history && typeof window.history.replaceState === 'function') {
                 window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -1500,19 +1518,25 @@
         } catch (_e) { /* ignore */ }
 
         winRef.openSyncModal('cloud');
-        setModalNotice('QR 코드 확인 중... 기기 연결 및 E2EE 복호화를 진행합니다.', 'info');
+        setModalNotice('PC QR 코드 확인 중... 스마트폰 자동 로그인 및 E2EE 동기화를 진행합니다.', 'info');
         // 앱 초기 금고 로드 완료 직후 병합되도록 짧게 대기
         await new Promise(resolve => setTimeout(resolve, 250));
         try {
             const res = await claimDevicePairing(code6);
+            const pinNote = res.pinTransferred
+                ? 'PC와 같은 6자리 PIN이 자동 등록되었습니다. 아래에서 Face ID/지문도 함께 켜 두실 수 있습니다.'
+                : '아래에서 Face ID/지문이나 6자리 PIN을 등록해 두면 다음부터 바로 열립니다.';
             setModalNotice(
-                `${res.email || '내 계정'} 즉시 연결 완료! 보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건이 동기화되었습니다. 아래에서 Face ID / Touch ID나 6자리 PIN을 등록해 두면 다음부터 더 빨라집니다.`,
+                `${res.email || '내 계정'} PC 연동 완료! 보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건이 동기화되었습니다. ${pinNote}`,
                 'success'
             );
             return true;
         } catch (err) {
             setModalNotice(`QR 연결 오류: ${err.message} (코드가 만료되었거나 이미 사용되었을 수 있습니다.)`, 'error');
             return false;
+        } finally {
+            isPairingHashInProgress = false;
+            updateSyncUI();
         }
     }
 
@@ -1547,11 +1571,149 @@
         }
     }
 
+    /** 현재 실행 환경이 PC(Mac/Windows 데스크톱)인지 스마트폰인지 판별합니다 (QR 코드 PC 전용 노출용). */
+    function isDesktopDevice() {
+        if (hasMacNativeBioBridge()) return true;
+        if (typeof window !== 'undefined' && window.desktopScenarioStore) return true;
+        if (typeof navigator !== 'undefined') {
+            const ua = String(navigator.userAgent || '');
+            if (/Android|iPhone|iPad|iPod|Mobile|IEMobile|Opera Mini/i.test(ua)) {
+                return false;
+            }
+        }
+        if (typeof window !== 'undefined' && window.innerWidth && window.innerWidth < 768) {
+            return false;
+        }
+        return true;
+    }
+
+    function setLockGateNotice(message, type = 'info') {
+        const el = document.getElementById('lockGateNotice');
+        if (!el) return;
+        if (!message) {
+            el.className = 'hidden';
+            el.textContent = '';
+            return;
+        }
+        const palette = {
+            info: 'rounded-xl px-3 py-2 text-[11px] font-semibold bg-sky-500/15 border border-sky-400/30 text-sky-200 text-center',
+            success: 'rounded-xl px-3 py-2 text-[11px] font-semibold bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-center',
+            error: 'rounded-xl px-3 py-2 text-[11px] font-semibold bg-rose-500/15 border border-rose-400/30 text-rose-200 text-center'
+        };
+        el.className = palette[type] || palette.info;
+        el.textContent = message;
+    }
+
+    function shouldShowAppLockGate() {
+        const sess = getStoredSession();
+        if (!sess || unlockedPassphrase || lockGateDismissedForBoot || isPairingHashInProgress) {
+            return false;
+        }
+        if (typeof window !== 'undefined' && window.location && window.location.hash) {
+            const h = window.location.hash;
+            if (h.includes('#pair=') || h.includes('access_token=')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function updateLockGatePinDots() {
+        const wrap = document.getElementById('lockGatePinDots');
+        if (!wrap) return;
+        const dots = wrap.querySelectorAll('[data-pin-dot]');
+        dots.forEach((dot, idx) => {
+            if (idx < lockGatePinBuffer.length) {
+                dot.className = 'w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-emerald-400 scale-110 transition-all';
+            } else {
+                dot.className = 'w-3.5 h-3.5 rounded-full bg-slate-800 border-2 border-slate-600 transition-all';
+            }
+        });
+    }
+
+    function renderAppLockGate() {
+        if (typeof document === 'undefined') return;
+        const overlay = document.getElementById('appLockGateOverlay');
+        if (!overlay) return;
+
+        const show = shouldShowAppLockGate();
+        overlay.classList.toggle('hidden', !show);
+        if (!show) return;
+
+        const sess = getStoredSession();
+        const emailEl = document.getElementById('lockGateEmailText');
+        if (emailEl && sess && sess.user) {
+            emailEl.textContent = sess.user.email || '로그인 계정';
+        }
+
+        const hasBio = isBioConfigured() && isBiometricSupportedOnDevice();
+        const hasPin = isPinConfigured();
+        const bioLabel = getBioLabel();
+
+        const switchEl = document.getElementById('lockGateMethodSwitch');
+        const tabBio = document.getElementById('lockGateTabBio');
+        const tabPin = document.getElementById('lockGateTabPin');
+        const bioPanel = document.getElementById('lockGateBioPanel');
+        const bioLabelEl = document.getElementById('lockGateBioLabel');
+        const pinPanel = document.getElementById('lockGatePinPanel');
+        const pinTitleEl = document.getElementById('lockGatePinTitle');
+        const rawPassBox = document.getElementById('lockGateRawPassBox');
+        const toggleRawBtn = document.getElementById('lockGateToggleRawBtn');
+
+        let activeMethod = lockGateMethod;
+        if (activeMethod === 'auto') {
+            activeMethod = hasBio ? 'bio' : 'pin';
+        }
+        if (activeMethod === 'bio' && !hasBio) {
+            activeMethod = 'pin';
+        }
+
+        if (switchEl) {
+            switchEl.classList.toggle('hidden', !hasBio);
+        }
+        if (tabBio && tabPin) {
+            tabBio.textContent = bioLabel;
+            if (activeMethod === 'bio') {
+                tabBio.className = 'py-2 px-2 rounded-lg text-xs font-extrabold bg-emerald-500 text-slate-950 shadow-xs transition-all whitespace-nowrap';
+                tabPin.className = 'py-2 px-2 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all whitespace-nowrap';
+            } else {
+                tabPin.className = 'py-2 px-2 rounded-lg text-xs font-extrabold bg-sky-500 text-slate-950 shadow-xs transition-all whitespace-nowrap';
+                tabBio.className = 'py-2 px-2 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all whitespace-nowrap';
+            }
+        }
+
+        if (bioPanel) bioPanel.classList.toggle('hidden', activeMethod !== 'bio');
+        if (pinPanel) pinPanel.classList.toggle('hidden', activeMethod !== 'pin');
+        if (bioLabelEl) bioLabelEl.textContent = `${bioLabel}로 로그인`;
+        if (pinTitleEl) {
+            pinTitleEl.textContent = hasPin
+                ? '6자리 PIN 코드를 입력하세요'
+                : '최초 간편 로그인용 6자리 PIN을 설정하세요';
+        }
+        if (rawPassBox) rawPassBox.classList.toggle('hidden', !lockGateRawPassOpen);
+        if (toggleRawBtn) {
+            toggleRawBtn.textContent = lockGateRawPassOpen ? '기존 비밀번호 접기' : '기존 비밀번호로 열기';
+        }
+        updateLockGatePinDots();
+    }
+
     function updateSyncUI() {
         if (typeof document === 'undefined') return;
         const cfg = getSupabaseConfig();
         const sess = getStoredSession();
         const meta = getLastSyncMeta();
+        const isDesktop = isDesktopDevice();
+
+        // PC 전용 상단 [폰 QR] 빠른 버튼 제어
+        const headerPcQrBtn = document.getElementById('btnHeaderPcQr');
+        if (headerPcQrBtn) {
+            headerPcQrBtn.classList.toggle('hidden', !(isDesktop && sess && unlockedPassphrase));
+        }
+        // 모달 내부 QR 섹션도 PC에서만 표시
+        const modalPcQrSection = document.getElementById('syncPcQrSection');
+        if (modalPcQrSection) {
+            modalPcQrSection.classList.toggle('hidden', !isDesktop);
+        }
 
         // 상단 헤더 동기화 버튼 배지·라벨 갱신
         const dotEl = document.getElementById('syncStatusDot');
@@ -1685,6 +1847,7 @@
                 loggedInBox.classList.add('hidden');
             }
         }
+        renderAppLockGate();
     }
 
     const winRef = typeof window !== 'undefined' ? window : {};
@@ -1884,14 +2047,19 @@
     winRef.handleLockVaultNow = function () {
         unlockedPassphrase = '';
         rawPassBoxOpen = false;
+        lockGateDismissedForBoot = false;
+        lockGatePinBuffer = '';
+        lockGateRawPassOpen = false;
+        lockGateMethod = 'auto';
         if (pairingCountdownTimer) {
             clearInterval(pairingCountdownTimer);
             pairingCountdownTimer = null;
         }
         const pairBox = document.getElementById('syncPairOutputBox');
         if (pairBox) pairBox.classList.add('hidden');
+        winRef.closeSyncModal();
+        setLockGateNotice('금고를 잠갔습니다. Face ID 또는 6자리 PIN으로 다시 로그인하세요.', 'info');
         updateSyncUI();
-        setModalNotice('금고를 잠갔습니다. 다음부터 Face ID / Touch ID 또는 6자리 PIN으로 바로 로그인할 수 있습니다.', 'info');
     };
 
     winRef.handleQuickFirstSetup = async function () {
@@ -1931,6 +2099,10 @@
         }
         unlockedPassphrase = '';
         rawPassBoxOpen = false;
+        lockGateDismissedForBoot = false;
+        lockGatePinBuffer = '';
+        lockGateRawPassOpen = false;
+        lockGateMethod = 'auto';
         lastKnownRemoteUpdatedAt = '';
         if (pairingCountdownTimer) {
             clearInterval(pairingCountdownTimer);
@@ -2059,12 +2231,155 @@
         try {
             const res = await claimDevicePairing(code);
             if (inputEl) inputEl.value = '';
+            const pinNote = res.pinTransferred
+                ? 'PC와 같은 6자리 PIN이 자동 등록되었습니다.'
+                : '아래에서 생체인증이나 6자리 PIN을 등록하면 더욱 편리합니다.';
             setModalNotice(
-                `${res.email || '내 계정'} 즉시 연결 완료! 보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건이 동기화되었습니다. 아래에서 생체인증이나 6자리 PIN을 등록하면 더욱 편리합니다.`,
+                `${res.email || '내 계정'} 즉시 연결 완료! 보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건이 동기화되었습니다. ${pinNote}`,
                 'success'
             );
         } catch (err) {
             setModalNotice(err.message, 'error');
+        }
+    };
+
+    // =========================================================================
+    // 앱 실행 잠금 게이트(Face ID / 6자리 PIN) & PC 전용 원클릭 QR 핸들러
+    // =========================================================================
+
+    winRef.switchLockGateMethod = function (mode) {
+        lockGateMethod = mode === 'bio' ? 'bio' : 'pin';
+        lockGatePinBuffer = '';
+        setLockGateNotice('', 'info');
+        renderAppLockGate();
+    };
+
+    async function submitLockGatePin() {
+        if (isLockGateBusy || lockGatePinBuffer.length !== 6) return;
+        const pin = lockGatePinBuffer;
+        isLockGateBusy = true;
+        setLockGateNotice(
+            isPinConfigured() ? 'PIN 확인 및 최신 데이터 자동 동기화 중...' : '6자리 PIN 설정 및 자동 동기화 중...',
+            'info'
+        );
+        try {
+            if (isPinConfigured()) {
+                await unlockWithQuickPin(pin);
+            } else {
+                await syncNow(pin, { uploadOnly: false, skipPushIfUnchanged: true });
+                await setupQuickPin(pin);
+            }
+            lockGatePinBuffer = '';
+            lockGateDismissedForBoot = true;
+            setLockGateNotice('', 'info');
+            updateSyncUI();
+        } catch (err) {
+            lockGatePinBuffer = '';
+            updateLockGatePinDots();
+            const msg = String(err && err.message ? err.message : '');
+            if (!isPinConfigured() && (msg.includes('일치하지') || msg.includes('올바르지'))) {
+                lockGateRawPassOpen = true;
+                renderAppLockGate();
+                setLockGateNotice('기존 긴 금고 비밀번호로 암호화된 계정입니다. 아래에 기존 비밀번호를 1회 입력해 주세요.', 'error');
+            } else {
+                setLockGateNotice(msg || 'PIN 확인에 실패했습니다.', 'error');
+            }
+        } finally {
+            isLockGateBusy = false;
+        }
+    }
+
+    winRef.pressLockGateDigit = function (digit) {
+        if (isLockGateBusy) return;
+        const clean = String(digit || '').replace(/[^0-9]/g, '');
+        if (!clean || lockGatePinBuffer.length >= 6) return;
+        lockGatePinBuffer += clean;
+        updateLockGatePinDots();
+        if (lockGatePinBuffer.length === 6) {
+            submitLockGatePin();
+        }
+    };
+
+    winRef.backspaceLockGatePin = function () {
+        if (isLockGateBusy || lockGatePinBuffer.length === 0) return;
+        lockGatePinBuffer = lockGatePinBuffer.slice(0, -1);
+        updateLockGatePinDots();
+    };
+
+    winRef.clearLockGatePin = function () {
+        if (isLockGateBusy) return;
+        lockGatePinBuffer = '';
+        updateLockGatePinDots();
+    };
+
+    winRef.handleLockGateBioUnlock = async function () {
+        if (isLockGateBusy) return;
+        isLockGateBusy = true;
+        const bioBtn = document.getElementById('lockGateBioBtn');
+        if (bioBtn) bioBtn.disabled = true;
+        setLockGateNotice(`${getBioLabel()} 본인 확인 중입니다...`, 'info');
+        try {
+            await unlockWithBiometrics();
+            lockGateDismissedForBoot = true;
+            setLockGateNotice('', 'info');
+            updateSyncUI();
+        } catch (err) {
+            setLockGateNotice(err && err.message ? err.message : '생체인증 확인에 실패했습니다.', 'error');
+        } finally {
+            isLockGateBusy = false;
+            if (bioBtn) bioBtn.disabled = false;
+        }
+    };
+
+    winRef.toggleLockGateRawPass = function () {
+        lockGateRawPassOpen = !lockGateRawPassOpen;
+        renderAppLockGate();
+    };
+
+    winRef.handleLockGateRawPassUnlock = async function () {
+        if (isLockGateBusy) return;
+        const inp = document.getElementById('lockGateRawPassInput');
+        const pass = String(inp?.value || '');
+        if (pass.length < 4) {
+            setLockGateNotice('4자 이상의 기존 금고 비밀번호를 입력하세요.', 'error');
+            return;
+        }
+        isLockGateBusy = true;
+        setLockGateNotice('기존 금고 비밀번호 확인 및 동기화 중...', 'info');
+        try {
+            await syncNow(pass, { uploadOnly: false, skipPushIfUnchanged: true });
+            if (inp) inp.value = '';
+            lockGateRawPassOpen = false;
+            lockGateDismissedForBoot = true;
+            setLockGateNotice('', 'info');
+            updateSyncUI();
+        } catch (err) {
+            setLockGateNotice(err && err.message ? err.message : '비밀번호가 일치하지 않습니다.', 'error');
+        } finally {
+            isLockGateBusy = false;
+        }
+    };
+
+    winRef.dismissLockGateOffline = function () {
+        lockGateDismissedForBoot = true;
+        lockGatePinBuffer = '';
+        setLockGateNotice('', 'info');
+        renderAppLockGate();
+    };
+
+    /** PC 전용 상단 [폰 QR] 버튼: 동기화 창을 열고 1회용 QR 코드를 즉시 생성합니다. */
+    winRef.openPcQrModal = async function () {
+        if (!isDesktopDevice()) {
+            winRef.openSyncModal('cloud');
+            return;
+        }
+        winRef.openSyncModal('cloud');
+        if (unlockedPassphrase) {
+            await winRef.handleCreateDevicePairing();
+            const qrSec = document.getElementById('syncPcQrSection');
+            if (qrSec && typeof qrSec.scrollIntoView === 'function') {
+                qrSec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
         }
     };
 
@@ -2168,10 +2483,31 @@
     if (typeof window !== 'undefined') {
         window.CloudSync = CloudSyncAPI;
         document.addEventListener('DOMContentLoaded', () => {
+            if (window.location && window.location.hash && /^#pair=\d{6}$/.test(window.location.hash)) {
+                isPairingHashInProgress = true;
+            }
             probeBiometricSupport().then(() => updateSyncUI());
             updateSyncUI();
             consumeAuthHashFromUrl();
             consumePairingHashFromUrl();
+
+            // 잠금 게이트가 열려 있을 때 PC 키보드 숫자로 6자리 PIN 바로 입력 지원
+            document.addEventListener('keydown', (e) => {
+                if (!shouldShowAppLockGate() || lockGateRawPassOpen) return;
+                const bioPanel = document.getElementById('lockGateBioPanel');
+                const bioVisible = bioPanel && !bioPanel.classList.contains('hidden');
+                if (bioVisible) return;
+                if (/^[0-9]$/.test(e.key)) {
+                    e.preventDefault();
+                    winRef.pressLockGateDigit(e.key);
+                } else if (e.key === 'Backspace') {
+                    e.preventDefault();
+                    winRef.backspaceLockGatePin();
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    winRef.clearLockGatePin();
+                }
+            });
 
             // 6자리 PIN 잠금 해제 입력창: 6자리 숫자 완성 시 자동으로 잠금 해제 실행
             const pinUnlockEl = document.getElementById('syncPinUnlockInput');
