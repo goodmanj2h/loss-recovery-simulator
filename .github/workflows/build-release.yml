@@ -1,0 +1,56 @@
+name: Build Multi-Platform Releases
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    name: Build Windows Installer (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Sync web resources into desktop-win
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "desktop-win/web" | Out-Null
+          Copy-Item -Path "resources/*" -Destination "desktop-win/web" -Recurse -Force
+
+      - name: Install & Build Windows Setup.exe / Portable.exe
+        working-directory: desktop-win
+        run: |
+          npm install
+          npm run build:win-native
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: dist/windows/*
+
+  build-macos:
+    name: Build macOS Universal DMG
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run build.sh
+        run: |
+          chmod +x build.sh
+          bash build.sh
+
+      - name: Upload macOS Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal-dmg
+          path: dist/macos/*.dmg

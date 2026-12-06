@@ -1,0 +1,1256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <!-- [보안] Zero-Network 정책: 모든 외부 네트워크 요청(connect-src 'none') 원천 차단 -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
+    <!-- PWA & 모바일 홈 화면 설치 지원 -->
+    <meta name="theme-color" content="#0f172a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="손실복구">
+    <link rel="manifest" href="./manifest.json">
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
+    <title>손실복구 시뮬레이터 — 주식 원금 복구 & 전략 계산기</title>
+    <!-- 오프라인 로컬 번들 로드 (인터넷 연결 없이도 완벽하게 작동) -->
+    <script src="./vendor/tailwindcss.js"></script>
+    <script src="./vendor/chart.umd.min.js"></script>
+    <script>
+        // Tailwind CSS 커스텀 글꼴 및 색상 설정
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['-apple-system', 'BlinkMacSystemFont', '"Apple SD Gothic Neo"', '"Noto Sans KR"', 'Inter', 'sans-serif'],
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        /* macOS 네이티브 앱 느낌의 깔끔한 기본 서체 및 스크롤 렌더링 */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Inter, sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* 손실률 슬라이더 커스텀 디자인 (초록 -> 주황 -> 빨강 -> 진홍 그라데이션) */
+        input[type="range"].loss-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+            height: 28px;
+        }
+        input[type="range"].loss-slider::-webkit-slider-runnable-track {
+            height: 10px;
+            border-radius: 9999px;
+            background: linear-gradient(90deg, #10b981 0%, #f59e0b 32%, #ef4444 65%, #881337 100%);
+        }
+        input[type="range"].loss-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 22px;
+            width: 22px;
+            border-radius: 50%;
+            background: #ffffff;
+            border: 4px solid #0f172a;
+            margin-top: -6px;
+            box-shadow: 0 3px 8px rgba(15, 23, 42, 0.35);
+            transition: transform 0.15s ease;
+        }
+        input[type="range"].loss-slider::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+
+        /* 일반 슬라이더 스타일 */
+        input[type="range"].std-slider {
+            accent-color: #4f46e5;
+            cursor: pointer;
+        }
+
+        /* 숫자 입력창 화살표 제거 (깔끔한 입력 경험) */
+        input[type="number"]::-webkit-inner-spin-button,
+        input[type="number"]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+
+        /* 인쇄/PDF 저장 시 내비게이션 바 숨기기 */
+        @media print {
+            header.no-print, .no-print {
+                display: none !important;
+            }
+            body {
+                background: #ffffff !important;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col selection:bg-rose-200 selection:text-rose-900">
+
+    <!-- ================================================================ -->
+    <!-- 상단 고정 내비게이션 바 (메인 탭 전환 · 통화 전환 · 빠른 저장)   -->
+    <!-- ================================================================ -->
+    <header class="no-print sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+            <!-- 좌측 앱 타이틀 (프리미엄 새 아이콘 적용) -->
+            <div class="flex items-center gap-2.5">
+                <img src="./icons/icon-192.png" alt="손실복구 시뮬레이터 아이콘"
+                    class="w-10 h-10 rounded-xl shadow-md border border-slate-200/80 object-cover shrink-0">
+                <div>
+                    <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight">손실복구 시뮬레이터</h1>
+                    <p class="text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Network 보안</p>
+                </div>
+            </div>
+
+            <!-- 중앙 3개 메인 탭 (Apple 세그먼트 + 핀테크 투톤 SVG) -->
+            <nav aria-label="메인 메뉴" class="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/70">
+                <button id="mainTab-simulator" type="button" onclick="window.switchMainTab('simulator')"
+                    class="main-tab-btn inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-white text-slate-900 shadow-sm transition-all">
+                    <svg class="w-4 h-4 shrink-0 text-indigo-600" viewBox="0 0 24 24" fill="none">
+                        <rect x="3" y="3" width="18" height="18" rx="4" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/>
+                        <path d="M7 15.5L10.5 12L13 14.5L17 9.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M14.5 9.5H17V12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>실전 시뮬레이터</span>
+                </button>
+                <button id="mainTab-lab" type="button" onclick="window.switchMainTab('lab')"
+                    class="main-tab-btn inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition-all">
+                    <svg class="w-4 h-4 shrink-0 text-sky-600" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 3L3 7.5L12 12L21 7.5L12 3Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                        <path d="M3 12L12 16.5L21 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M3 16.5L12 21L21 16.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>전략 실험실</span>
+                </button>
+                <button id="mainTab-guide" type="button" onclick="window.switchMainTab('guide')"
+                    class="main-tab-btn inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition-all">
+                    <svg class="w-4 h-4 shrink-0 text-amber-600" viewBox="0 0 24 24" fill="none">
+                        <path d="M2 5.5C2 4.67 2.67 4 3.5 4H9C10.66 4 12 5.34 12 7V20C12 18.9 11.1 18 10 18H3.5C2.67 18 2 17.33 2 16.5V5.5Z" fill="currentColor" fill-opacity="0.15" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                        <path d="M22 5.5C22 4.67 21.33 4 20.5 4H15C13.34 4 12 5.34 12 7V20C12 18.9 12.9 18 14 18H20.5C21.33 18 22 17.33 22 16.5V5.5Z" fill="currentColor" fill-opacity="0.08" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                    </svg>
+                    <span>손익 비대칭성 가이드</span>
+                </button>
+            </nav>
+
+            <!-- 우측 통화 스위치 · 보안 상태 · 기기 설치 · 빠른 저장 -->
+            <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200" role="group" aria-label="통화 선택">
+                    <button id="currBtn-KRW" type="button" onclick="window.setCurrency('KRW')"
+                        class="px-2.5 py-1 rounded-md text-xs font-bold bg-slate-900 text-white shadow-sm transition-all">
+                        ₩ KRW
+                    </button>
+                    <button id="currBtn-USD" type="button" onclick="window.setCurrency('USD')"
+                        class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all">
+                        $ USD
+                    </button>
+                </div>
+                <button type="button" onclick="window.openSecurityModal()"
+                    title="보안 및 개인정보 보호 검증 정보"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition-colors">
+                    <svg class="w-3.5 h-3.5 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 2.5L4.5 5.5V11.5C4.5 16.4 7.7 20.8 12 22C16.3 20.8 19.5 16.4 19.5 11.5V5.5L12 2.5Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+                        <path d="M9 12.2L11.2 14.4L15.5 9.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>보안</span>
+                </button>
+                <button type="button" onclick="window.openInstallModal()"
+                    title="다른 기기에 앱으로 설치하는 방법"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition-colors">
+                    <svg class="w-3.5 h-3.5 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <rect x="4" y="3" width="16" height="14" rx="2.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/>
+                        <path d="M12 7V13M12 13L9.5 10.5M12 13L14.5 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path d="M8 21H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                    </svg>
+                    <span>설치</span>
+                </button>
+                <button type="button" onclick="window.openQuickSaveModal()"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors">
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.9"/>
+                        <path d="M8 10.5V7.5C8 5.29 9.79 3.5 12 3.5C14.21 3.5 16 5.29 16 7.5V10.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+                    </svg>
+                    <span>저장</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ================================================================ -->
+    <!-- 메인 콘텐츠 컨테이너                                              -->
+    <!-- ================================================================ -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6">
+
+        <!-- ============================================================ -->
+        <!-- [탭 1] 실전 손실복구 시뮬레이터 (핵심 양방향 계산기)           -->
+        <!-- ============================================================ -->
+        <section id="panel-simulator" class="space-y-5">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+                <!-- 좌측: 입력 컨트롤 패널 (5컬럼) -->
+                <div class="lg:col-span-5 space-y-4">
+
+                    <!-- 카드 1: 내 투자 원금 입력 (직접 입력 / 평단가 × 수량 전환 지원) -->
+                    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <div>
+                                <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">STEP 1</span>
+                                <h2 class="text-base font-extrabold text-slate-900">내 투자 원금 입력</h2>
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/80" role="group" aria-label="원금 입력 방식">
+                                    <button id="capModeDirectBtn" type="button" onclick="window.setCapitalMode('direct')"
+                                        class="px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all">
+                                        직접 입력
+                                    </button>
+                                    <button id="capModeSharesBtn" type="button" onclick="window.setCapitalMode('shares')"
+                                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all">
+                                        평단가 × 수량
+                                    </button>
+                                </div>
+                                <button type="button" id="btnFillExample"
+                                    class="text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-2 py-1 rounded-md hover:bg-indigo-50 transition-colors">
+                                    예시
+                                </button>
+                                <button type="button" id="btnResetCapital"
+                                    class="text-xs font-semibold text-slate-500 hover:text-rose-600 px-2 py-1 rounded-md hover:bg-slate-100 transition-colors">
+                                    초기화
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 방식 A: 원금 직접 입력 -->
+                        <div id="capitalDirectBox" class="space-y-3">
+                            <div class="relative">
+                                <span id="capitalUnitPrefix" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">₩</span>
+                                <input id="inputCapital" type="text" inputmode="decimal" value=""
+                                    class="comma-num-input w-full pl-9 pr-14 py-3 text-xl font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
+                                    placeholder="예: 100,000,000">
+                                <span id="capitalUnitSuffix" class="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">원</span>
+                            </div>
+
+                            <!-- 빠른 원금 증감 버튼 (JS가 통화에 맞춰 자동 생성) -->
+                            <div id="quickCapitalButtons" class="flex flex-wrap gap-1.5"></div>
+                        </div>
+
+                        <!-- 방식 B: 평단가 × 보유 주식 수 자동 계산 -->
+                        <div id="capitalSharesBox" class="hidden space-y-3">
+                            <div class="grid grid-cols-2 gap-2.5">
+                                <div>
+                                    <label for="inputUnitPrice" class="block text-xs font-bold text-slate-700 mb-1">매수 평단가</label>
+                                    <div class="relative">
+                                        <input id="inputUnitPrice" type="text" inputmode="decimal" value=""
+                                            class="comma-num-input w-full pl-3 pr-9 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
+                                            placeholder="예: 85,000">
+                                        <span id="unitPriceSuffix" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">원</span>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label for="inputShareCount" class="block text-xs font-bold text-slate-700 mb-1">보유 주식 수</label>
+                                    <div class="relative">
+                                        <input id="inputShareCount" type="text" inputmode="decimal" value=""
+                                            class="comma-num-input w-full pl-3 pr-8 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
+                                            placeholder="예: 1,000">
+                                        <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">주</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 계산식 및 산출 원금 요약 -->
+                            <div class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                                <div>
+                                    <div class="text-[11px] font-bold text-indigo-700">자동 계산된 초기 원금</div>
+                                    <div id="sharesFormulaText" class="text-[11px] text-slate-600 mt-0.5">평단가와 보유 주식 수를 입력하세요</div>
+                                </div>
+                                <div id="sharesComputedTotal" class="text-base font-black text-indigo-800 text-right">0원</div>
+                            </div>
+                        </div>
+
+                        <!-- 한글 단위 실시간 보조 표시 -->
+                        <div class="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
+                            <span class="text-slate-500">읽기 쉬운 금액</span>
+                            <span id="capitalReadable" class="font-bold text-indigo-700">0원</span>
+                        </div>
+                    </div>
+
+                    <!-- 카드 2: 손실 정도 양방향 입력 (손실률 / 손실액 / 남은 금액) -->
+                    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                        <div>
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-rose-600">STEP 2</span>
+                            <h2 class="text-base font-extrabold text-slate-900">손실 정도 입력 <span class="text-xs font-medium text-slate-500">(어디에 입력해도 자동 연동)</span></h2>
+                        </div>
+
+                        <!-- 2-1. 손실률(%) + 슬라이더 -->
+                        <div class="bg-slate-50 rounded-xl p-3.5 border border-slate-200/80 space-y-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <label for="inputLossPct" class="text-xs font-bold text-slate-700">손실률 (%)</label>
+                                <div class="flex items-center gap-1.5">
+                                    <span class="text-sm font-black text-rose-600">-</span>
+                                    <input id="inputLossPct" type="number" min="0" max="99.9" step="0.1" value="" placeholder="0"
+                                        class="w-24 px-2.5 py-1 text-right text-base font-black text-rose-600 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500 placeholder:text-slate-300">
+                                    <span class="text-sm font-bold text-slate-500">%</span>
+                                </div>
+                            </div>
+                            <input id="lossRangeSlider" type="range" min="0" max="95" step="0.5" value="0" class="loss-slider w-full">
+                            <!-- 빠른 손실률 칩 -->
+                            <div class="flex flex-wrap gap-1.5">
+                                <button type="button" data-loss="5" class="quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700">-5%</button>
+                                <button type="button" data-loss="10" class="quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700">-10%</button>
+                                <button type="button" data-loss="20" class="quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700">-20%</button>
+                                <button type="button" data-loss="30" class="quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700">-30%</button>
+                                <button type="button" data-loss="50" class="quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700">-50%</button>
+                                <button type="button" data-loss="70" class="quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700">-70%</button>
+                                <button type="button" data-loss="90" class="quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700">-90%</button>
+                            </div>
+                        </div>
+
+                        <!-- 2-2. 손실 금액 직접 입력 -->
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <div class="flex items-center justify-between mb-1">
+                                    <label for="inputLossAmount" class="text-xs font-bold text-slate-700">손실 금액 (-)</label>
+                                    <span id="lossAmountReadable" class="text-[11px] font-semibold text-rose-600">0원</span>
+                                </div>
+                                <div class="relative">
+                                    <input id="inputLossAmount" type="text" inputmode="decimal" value="" placeholder="예: 30,000,000"
+                                        class="comma-num-input w-full px-3 py-2 text-sm font-bold text-rose-700 bg-rose-50/50 border border-rose-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white placeholder:text-rose-300 placeholder:font-medium">
+                                </div>
+                            </div>
+
+                            <!-- 2-3. 현재 평가 금액(남은 잔액) 직접 입력 -->
+                            <div>
+                                <div class="flex items-center justify-between mb-1">
+                                    <label for="inputCurrentValue" class="text-xs font-bold text-slate-700">남은 평가 금액</label>
+                                    <span id="currentValueReadable" class="text-[11px] font-semibold text-emerald-700">0원</span>
+                                </div>
+                                <div class="relative">
+                                    <input id="inputCurrentValue" type="text" inputmode="decimal" value="" placeholder="예: 70,000,000"
+                                        class="comma-num-input w-full px-3 py-2 text-sm font-bold text-slate-900 bg-emerald-50/50 border border-emerald-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white placeholder:text-emerald-400/70 placeholder:font-medium">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 2-4. 거래비용(수수료·세금) 반영 토글 -->
+                        <div class="pt-2 border-t border-slate-100 space-y-2.5">
+                            <label class="flex items-center justify-between cursor-pointer select-none">
+                                <div>
+                                    <span class="text-xs font-bold text-slate-800">매도 수수료 · 거래세 반영</span>
+                                    <p class="text-[11px] text-slate-500">제비용까지 뺀 실질 본전 복구율 계산</p>
+                                </div>
+                                <input id="toggleFee" type="checkbox" class="w-4 h-4 accent-indigo-600 rounded cursor-pointer">
+                            </label>
+
+                            <div id="feeOptionsBox" class="hidden bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2">
+                                <div class="flex items-center justify-between gap-2">
+                                    <label for="inputFeePct" class="text-xs font-semibold text-slate-700">매도 시 총 비용률 (%)</label>
+                                    <div class="flex items-center gap-1">
+                                        <input id="inputFeePct" type="number" min="0" max="10" step="0.01" value="0.20"
+                                            class="w-20 px-2 py-1 text-right text-xs font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                                        <span class="text-xs font-bold text-slate-500">%</span>
+                                    </div>
+                                </div>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <button type="button" data-fee="0.20" class="fee-preset-btn px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">국내주식 0.20%</button>
+                                    <button type="button" data-fee="0.25" class="fee-preset-btn px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">미국주식 0.25%</button>
+                                    <button type="button" data-fee="0.015" class="fee-preset-btn px-2 py-1 rounded bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">국내ETF 0.015%</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 우측: 직관적 결과 대시보드 & 실시간 차트 (7컬럼) -->
+                <div class="lg:col-span-7 space-y-4">
+
+                    <!-- 다크 슬레이트 핵심 복구 결과 히어로 카드 -->
+                    <div class="relative overflow-hidden rounded-2xl bg-slate-900 text-white p-5 sm:p-6 shadow-xl border border-slate-800 space-y-5">
+                        <div class="absolute -top-20 -right-20 w-56 h-56 bg-rose-600/20 rounded-full blur-3xl pointer-events-none"></div>
+                        <div class="relative z-10 flex flex-wrap items-start justify-between gap-4">
+                            <div>
+                                <div class="flex items-center gap-2 mb-1.5">
+                                    <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">RECOVERY TARGET</span>
+                                    <span id="resRiskBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">주의 경보</span>
+                                    <span id="resFeeBadge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/25 text-indigo-200 border border-indigo-400/40">세금·수수료 포함</span>
+                                </div>
+                                <div class="text-xs text-slate-400">원금 본전을 회복하려면 남은 돈에서</div>
+                                <div class="flex items-baseline gap-3 mt-1">
+                                    <span id="resRequiredPct" class="text-4xl sm:text-5xl font-black text-amber-300 tracking-tight">+42.86%</span>
+                                    <span id="resMultiplier" class="text-sm font-bold text-slate-300">(1.43배 필요)</span>
+                                </div>
+                            </div>
+
+                            <div class="bg-slate-800/80 rounded-xl px-4 py-3 border border-slate-700/80 text-right min-w-[180px]">
+                                <div class="text-[11px] text-slate-400">복구해야 할 수익 금액</div>
+                                <div id="resRequiredAmount" class="text-xl sm:text-2xl font-black text-emerald-400 mt-0.5">+3,000만 원</div>
+                                <div id="resAsymmetryGap" class="text-[11px] text-rose-300 mt-1">비대칭 격차: +12.86%p 추가 상승 필요</div>
+                            </div>
+                        </div>
+
+                        <!-- 4칸 보조 지표 -->
+                        <div class="relative z-10 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60">
+                                <div class="text-[11px] text-slate-400">남은 평가 금액</div>
+                                <div id="resRemaining" class="text-sm sm:text-base font-extrabold text-white mt-0.5">7,000만 원</div>
+                            </div>
+                            <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60">
+                                <div class="text-[11px] text-slate-400">현재 손실 금액</div>
+                                <div id="resLost" class="text-sm sm:text-base font-extrabold text-rose-400 mt-0.5">-3,000만 원</div>
+                            </div>
+                            <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60">
+                                <div class="text-[11px] text-slate-400">연 10% 복리 복구</div>
+                                <div id="resYears10" class="text-sm sm:text-base font-extrabold text-emerald-400 mt-0.5">3.7년</div>
+                            </div>
+                            <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60">
+                                <div class="text-[11px] text-slate-400">연 20% 복리 복구</div>
+                                <div id="resYears20" class="text-sm sm:text-base font-extrabold text-sky-400 mt-0.5">2.0년</div>
+                            </div>
+                        </div>
+
+                        <!-- 원금 잔존 비중 게이지 -->
+                        <div class="relative z-10 space-y-1.5">
+                            <div class="flex justify-between text-[11px] text-slate-400">
+                                <span>남은 원금 비중 (<strong id="resRemainRatioText" class="text-emerald-300">70.0%</strong>)</span>
+                                <span>손실된 원금 비중 (<strong id="resLossRatioText" class="text-rose-300">30.0%</strong>)</span>
+                            </div>
+                            <div class="w-full h-3.5 bg-rose-950 rounded-full overflow-hidden flex border border-slate-700">
+                                <div id="resGaugeRemain" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-200" style="width: 70%;"></div>
+                                <div id="resGaugeLost" class="h-full bg-rose-600/85 transition-all duration-200" style="width: 30%;"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 실시간 비교 차트 2종 -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+                            <div class="flex items-center justify-between mb-2">
+                                <h3 class="text-xs font-extrabold text-slate-800">손실률 vs 복구 필요 상승률 비교</h3>
+                                <span class="text-[11px] text-slate-400">비대칭 체감</span>
+                            </div>
+                            <div class="relative h-52">
+                                <canvas id="simBarChart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+                            <div class="flex items-center justify-between mb-2">
+                                <h3 class="text-xs font-extrabold text-slate-800">손익 비대칭 곡선 위 내 현재 위치</h3>
+                                <span id="chartPointLabel" class="text-[11px] font-bold text-rose-600">-30% → +42.9%</span>
+                            </div>
+                            <div class="relative h-52">
+                                <canvas id="simCurveChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 전략 실험실 바로가기 액션 바 -->
+                    <div class="no-print bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-bold text-slate-600">이 손실 조건으로 다음 전략을 바로 실험해 보세요:</span>
+                        <div class="flex flex-wrap gap-2">
+                            <button type="button" onclick="window.jumpToLab('dca')"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-800 transition-colors">
+                                <svg class="w-3.5 h-3.5 text-sky-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                                    <path d="M12 3C12 3 5.5 10.2 5.5 14.5C5.5 18.09 8.41 21 12 21C15.59 21 18.5 18.09 18.5 14.5C18.5 10.2 12 3 12 3Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                                </svg>
+                                <span>물타기 계산하기</span>
+                            </button>
+                            <button type="button" onclick="window.jumpToLab('roadmap')"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-800 transition-colors">
+                                <svg class="w-3.5 h-3.5 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                                    <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8"/>
+                                    <path d="M8 3V6.5M16 3V6.5M3.5 10H20.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                </svg>
+                                <span>복구 기간 로드맵</span>
+                            </button>
+                            <button type="button" onclick="window.jumpToLab('compare')"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-800 transition-colors">
+                                <svg class="w-3.5 h-3.5 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                                    <path d="M12 4V20M7 20H17M5 8H19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                    <path d="M5 8L2.5 14C2.5 15.38 3.62 16.5 5 16.5C6.38 16.5 7.5 15.38 7.5 14L5 8Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                                    <path d="M19 8L16.5 14C16.5 15.38 17.62 16.5 19 16.5C20.38 16.5 21.5 15.38 21.5 14L19 8Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                                </svg>
+                                <span>손절 vs 존버 비교</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <!-- [탭 2] 실전 전략 실험실 (5개 확장 모듈)                        -->
+        <!-- ============================================================ -->
+        <section id="panel-lab" class="hidden space-y-5">
+
+            <!-- 서브탭 선택 바 -->
+            <div class="no-print bg-white rounded-2xl p-2 shadow-sm border border-slate-200 flex flex-wrap gap-1.5">
+                <button id="subTab-avg" type="button" onclick="window.switchLabSubTab('avg')"
+                    class="lab-sub-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-900 text-white shadow-sm transition-all">
+                    <svg class="w-4 h-4 shrink-0 text-indigo-400" viewBox="0 0 24 24" fill="none">
+                        <path d="M12.6 3.6L20.4 11.4C21.2 12.2 21.2 13.5 20.4 14.3L14.3 20.4C13.5 21.2 12.2 21.2 11.4 20.4L3.6 12.6C3.2 12.2 3 11.7 3 11.2V5C3 3.9 3.9 3 5 3H11.2C11.7 3 12.2 3.2 12.6 3.6Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                        <circle cx="8" cy="8" r="1.4" fill="currentColor"/>
+                    </svg>
+                    <span>종목 평단가 복구</span>
+                </button>
+                <button id="subTab-dca" type="button" onclick="window.switchLabSubTab('dca')"
+                    class="lab-sub-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-all">
+                    <svg class="w-4 h-4 shrink-0 text-sky-500" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 3C12 3 5.5 10.2 5.5 14.5C5.5 18.09 8.41 21 12 21C15.59 21 18.5 18.09 18.5 14.5C18.5 10.2 12 3 12 3Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                    </svg>
+                    <span>물타기 시뮬레이터</span>
+                </button>
+                <button id="subTab-roadmap" type="button" onclick="window.switchLabSubTab('roadmap')"
+                    class="lab-sub-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-all">
+                    <svg class="w-4 h-4 shrink-0 text-emerald-500" viewBox="0 0 24 24" fill="none">
+                        <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8"/>
+                        <path d="M8 3V6.5M16 3V6.5M3.5 10H20.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                    </svg>
+                    <span>복구 기간 &amp; 적립식 로드맵</span>
+                </button>
+                <button id="subTab-compare" type="button" onclick="window.switchLabSubTab('compare')"
+                    class="lab-sub-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-all">
+                    <svg class="w-4 h-4 shrink-0 text-violet-500" viewBox="0 0 24 24" fill="none">
+                        <path d="M12 4V20M7 20H17M5 8H19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                        <path d="M5 8L2.5 14C2.5 15.38 3.62 16.5 5 16.5C6.38 16.5 7.5 15.38 7.5 14L5 8Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                        <path d="M19 8L16.5 14C16.5 15.38 17.62 16.5 19 16.5C20.38 16.5 21.5 15.38 21.5 14L19 8Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                    </svg>
+                    <span>손절 vs 존버 비교기</span>
+                </button>
+                <button id="subTab-scenarios" type="button" onclick="window.switchLabSubTab('scenarios')"
+                    class="lab-sub-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-all">
+                    <svg class="w-4 h-4 shrink-0 text-amber-500" viewBox="0 0 24 24" fill="none">
+                        <rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>
+                        <path d="M8 10.5V7.5C8 5.29 9.79 3.5 12 3.5C14.21 3.5 16 5.29 16 7.5V10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                    </svg>
+                    <span>내 시나리오 저장 보드</span>
+                </button>
+            </div>
+
+            <!-- [서브탭 1] 종목 평단가 복구 계산기 -->
+            <div id="subPanel-avg" class="lab-sub-panel grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div class="lg:col-span-5 bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h2 class="inline-flex items-center gap-2 text-base font-extrabold text-slate-900">
+                                <span class="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-200/80 text-indigo-600 inline-flex items-center justify-center shrink-0">
+                                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                                        <path d="M12.6 3.6L20.4 11.4C21.2 12.2 21.2 13.5 20.4 14.3L14.3 20.4C13.5 21.2 12.2 21.2 11.4 20.4L3.6 12.6C3.2 12.2 3 11.7 3 11.2V5C3 3.9 3.9 3 5 3H11.2C11.7 3 12.2 3.2 12.6 3.6Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                                        <circle cx="8" cy="8" r="1.4" fill="currentColor"/>
+                                    </svg>
+                                </span>
+                                <span>보유 종목 평단가 복구 계산기</span>
+                            </h2>
+                            <p class="text-xs text-slate-500 mt-0.5">내 매수 평단가와 수량, 현재 주가를 입력하면 본전 주가와 목표 수익 주가를 계산합니다.</p>
+                        </div>
+                        <button type="button" onclick="window.resetLabTab('avg')"
+                            class="shrink-0 px-2 py-1 rounded-md text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-slate-100 transition-colors">
+                            초기화
+                        </button>
+                    </div>
+                    <div class="space-y-3">
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label for="avgBuyPrice" class="text-xs font-bold text-slate-700">매수 평균 단가</label>
+                                <span id="avgBuyPriceReadable" class="text-[11px] font-semibold text-indigo-600"></span>
+                            </div>
+                            <input id="avgBuyPrice" type="text" inputmode="decimal" value="" placeholder="예: 85,000"
+                                class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label for="avgShares" class="text-xs font-bold text-slate-700">보유 수량 (주, 소수점 가능)</label>
+                                <span id="avgSharesCostReadable" class="text-[11px] font-semibold text-slate-500"></span>
+                            </div>
+                            <input id="avgShares" type="text" inputmode="decimal" value="" placeholder="예: 200"
+                                class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label for="avgCurPrice" class="text-xs font-bold text-slate-700">현재 주가</label>
+                                <span id="avgCurPriceDiffReadable" class="text-[11px] font-semibold text-rose-600"></span>
+                            </div>
+                            <input id="avgCurPrice" type="text" inputmode="decimal" value="" placeholder="예: 58,000"
+                                class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                        <div>
+                            <label for="avgTargetProfit" class="block text-xs font-bold text-slate-700 mb-1">본전 이후 추가 목표 수익률 (%)</label>
+                            <input id="avgTargetProfit" type="number" min="0" max="1000" step="1" value="" placeholder="예: 10 (미입력 시 0%)"
+                                class="w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                    </div>
+                    <div class="pt-2 flex flex-wrap gap-2">
+                        <button type="button" onclick="window.applyAvgToSimulator()"
+                            class="flex-1 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors">
+                            메인 시뮬레이터에 반영
+                        </button>
+                        <button type="button" onclick="window.copyAvgToDca()"
+                            class="flex-1 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition-colors">
+                            이 종목으로 물타기 →
+                        </button>
+                    </div>
+                </div>
+
+                <div class="lg:col-span-7 space-y-4">
+                    <div class="bg-slate-900 text-white rounded-2xl p-5 sm:p-6 shadow-lg border border-slate-800 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <div class="text-xs text-slate-400">현재 주가에서 본전(평단가)까지 필요 상승률</div>
+                                <div id="avgNeedGainPct" class="text-3xl sm:text-4xl font-black text-amber-300 mt-1">+46.55%</div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-xs text-slate-400">현재 손익률</div>
+                                <div id="avgCurLossPct" class="text-2xl font-black text-rose-400 mt-1">-31.76%</div>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                            <div class="bg-slate-800/80 rounded-xl p-3 border border-slate-700">
+                                <div class="text-[11px] text-slate-400">총 매수 원금</div>
+                                <div id="avgTotalCost" class="text-sm sm:text-base font-extrabold mt-0.5">1,700만 원</div>
+                            </div>
+                            <div class="bg-slate-800/80 rounded-xl p-3 border border-slate-700">
+                                <div class="text-[11px] text-slate-400">현재 평가 금액</div>
+                                <div id="avgCurVal" class="text-sm sm:text-base font-extrabold mt-0.5">1,160만 원</div>
+                            </div>
+                            <div class="bg-slate-800/80 rounded-xl p-3 border border-slate-700 col-span-2 sm:col-span-1">
+                                <div class="text-[11px] text-slate-400">평가 손익 금액</div>
+                                <div id="avgPnlAmount" class="text-sm sm:text-base font-extrabold text-rose-400 mt-0.5">-540만 원</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div class="rounded-xl bg-amber-50/70 border border-amber-200 p-4">
+                            <div class="text-xs font-bold text-amber-800">본전 도달 목표 주가</div>
+                            <div id="avgBreakEvenPrice" class="text-2xl font-black text-slate-900 mt-1">85,000원</div>
+                            <div id="avgPriceDiff" class="text-xs text-amber-700 mt-1">현재가 대비 +27,000원 상승 필요</div>
+                        </div>
+                        <div class="rounded-xl bg-emerald-50/70 border border-emerald-200 p-4">
+                            <div id="avgGoalTitle" class="text-xs font-bold text-emerald-800">+10% 수익 달성 목표 주가</div>
+                            <div id="avgGoalPrice" class="text-2xl font-black text-emerald-700 mt-1">93,500원</div>
+                            <div id="avgGoalNeedPct" class="text-xs text-emerald-700 mt-1">현재가 대비 +61.21% 상승 필요</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- [서브탭 2] 물타기(추가 매수) 시뮬레이터 -->
+            <div id="subPanel-dca" class="lab-sub-panel hidden grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div class="lg:col-span-5 bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h2 class="inline-flex items-center gap-2 text-base font-extrabold text-slate-900">
+                                <span class="w-7 h-7 rounded-lg bg-sky-50 border border-sky-200/80 text-sky-600 inline-flex items-center justify-center shrink-0">
+                                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                                        <path d="M12 3C12 3 5.5 10.2 5.5 14.5C5.5 18.09 8.41 21 12 21C15.59 21 18.5 18.09 18.5 14.5C18.5 10.2 12 3 12 3Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                                    </svg>
+                                </span>
+                                <span>물타기(추가 매수) 시뮬레이터</span>
+                            </h2>
+                            <p class="text-xs text-slate-500 mt-0.5">추가 자금을 투입하면 평단가와 복구 상승률이 얼마나 내려가는지 전/후를 비교합니다.</p>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="window.syncDcaFromMain()"
+                                class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700">
+                                메인 조건 불러오기
+                            </button>
+                            <button type="button" onclick="window.resetLabTab('dca')"
+                                class="px-2 py-1 rounded-md text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-slate-100 transition-colors">
+                                초기화
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2.5">
+                        <div>
+                            <label for="dcaOldPrice" class="block text-[11px] font-bold text-slate-700 mb-1">기존 평단가</label>
+                            <input id="dcaOldPrice" type="text" inputmode="decimal" value="" placeholder="예: 76,907"
+                                class="comma-num-input w-full px-2.5 py-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                        <div>
+                            <label for="dcaOldShares" class="block text-[11px] font-bold text-slate-700 mb-1">기존 수량 (주)</label>
+                            <input id="dcaOldShares" type="text" inputmode="decimal" value="" placeholder="예: 252"
+                                class="comma-num-input w-full px-2.5 py-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                        <div>
+                            <label for="dcaCurPrice" class="block text-[11px] font-bold text-slate-700 mb-1">현재 주가</label>
+                            <input id="dcaCurPrice" type="text" inputmode="decimal" value="" placeholder="예: 26,100"
+                                class="comma-num-input w-full px-2.5 py-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                    </div>
+
+                    <!-- 기존 보유 요약 바 -->
+                    <div id="dcaHoldSummaryText" class="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-[11px] font-medium text-slate-600">
+                        기존 평단가·수량·현재가를 입력하면 현재 평가 금액과 손실률이 표시됩니다.
+                    </div>
+
+                    <div class="pt-2 border-t border-slate-100 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-slate-800">추가 매수 입력 방식</span>
+                            <div class="inline-flex bg-slate-100 p-0.5 rounded-lg">
+                                <button id="dcaModeAmountBtn" type="button" onclick="window.setDcaMode('amount')"
+                                    class="px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm">투자 금액</button>
+                                <button id="dcaModeSharesBtn" type="button" onclick="window.setDcaMode('shares')"
+                                    class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600">매수 수량</button>
+                            </div>
+                        </div>
+
+                        <div id="dcaAmountWrap" class="space-y-2">
+                            <div class="flex items-center justify-between">
+                                <label for="dcaAddAmount" class="text-xs font-bold text-slate-700">추가 투입 금액</label>
+                                <span id="dcaAddAmountReadable" class="text-xs font-extrabold text-indigo-700">0원</span>
+                            </div>
+                            <input id="dcaAddAmount" type="text" inputmode="decimal" value="" placeholder="예: 10,000,000"
+                                class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-indigo-50/50 border border-indigo-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-indigo-300 placeholder:font-medium">
+                            <div id="dcaAmountPreview" class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3 py-2 text-[11px] font-semibold text-indigo-900">
+                                현재가 기준 예상 추가 매수 수량이 자동 계산됩니다.
+                            </div>
+                        </div>
+                        <div id="dcaSharesWrap" class="hidden space-y-2">
+                            <div class="flex items-center justify-between">
+                                <label for="dcaAddShares" class="text-xs font-bold text-slate-700">추가 매수 수량 (주)</label>
+                                <span id="dcaAddSharesCostReadable" class="text-xs font-extrabold text-indigo-700">비용 0원</span>
+                            </div>
+                            <input id="dcaAddShares" type="text" inputmode="decimal" value="" placeholder="예: 400"
+                                class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-indigo-50/50 border border-indigo-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-indigo-300 placeholder:font-medium">
+                            <div id="dcaSharesCostPreview" class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3 py-2 text-[11px] font-semibold text-indigo-900">
+                                현재 주가 × 추가 매수 수량 비용이 자동 계산됩니다.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="lg:col-span-7 space-y-4">
+                    <!-- 물타기 전 vs 후 비교 카드 -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-2.5">
+                            <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">물타기 전 (현재)</span>
+                            <div class="flex justify-between text-xs"><span class="text-slate-500">평단가</span><strong id="dcaBeforeAvg">10,000원</strong></div>
+                            <div class="flex justify-between text-xs"><span class="text-slate-500">총 원금</span><strong id="dcaBeforeCost">1,000만 원</strong></div>
+                            <div class="flex justify-between text-xs"><span class="text-slate-500">손실률</span><strong id="dcaBeforeLoss" class="text-rose-600">-30.00%</strong></div>
+                            <div class="pt-2 border-t border-slate-100 flex justify-between items-baseline">
+                                <span class="text-xs font-bold text-slate-600">복구 필요 상승률</span>
+                                <strong id="dcaBeforeNeed" class="text-xl font-black text-rose-600">+42.86%</strong>
+                            </div>
+                        </div>
+
+                        <div class="bg-slate-900 text-white rounded-2xl p-5 shadow-lg border border-slate-800 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">물타기 후 (예상)</span>
+                                <span id="dcaDeltaBadge" class="text-xs font-bold text-emerald-400">-21.43%p 단축</span>
+                            </div>
+                            <div class="flex justify-between text-xs"><span class="text-slate-400">새 평단가</span><strong id="dcaAfterAvg">0원</strong></div>
+                            <div class="flex justify-between text-xs"><span class="text-slate-400">총 보유 수량</span><strong id="dcaAfterShares">0주</strong></div>
+                            <div class="flex justify-between text-xs"><span class="text-slate-400">총 원금</span><strong id="dcaAfterCost">0원</strong></div>
+                            <div class="flex justify-between text-xs"><span class="text-slate-400">새 손실률</span><strong id="dcaAfterLoss" class="text-amber-300">-0.00%</strong></div>
+                            <div class="pt-2 border-t border-slate-700 flex justify-between items-baseline">
+                                <span class="text-xs font-bold text-slate-300">새 복구 필요 상승률</span>
+                                <strong id="dcaAfterNeed" class="text-xl font-black text-emerald-400">+21.43%</strong>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 차트 & 리스크 경고 -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+                            <h3 class="text-xs font-extrabold text-slate-800 mb-2">물타기 전/후 복구 상승률 비교</h3>
+                            <div class="relative h-44">
+                                <canvas id="dcaChart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="bg-rose-50 rounded-2xl p-4 border border-rose-200 flex flex-col justify-between">
+                            <div>
+                                <div class="inline-flex items-center gap-1.5 text-xs font-extrabold text-rose-800">
+                                    <svg class="w-4 h-4 text-rose-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                                        <path d="M10.3 3.9L2.2 18C1.5 19.2 2.4 20.7 3.8 20.7H20.2C21.6 20.7 22.5 19.2 21.8 18L13.7 3.9C13 2.7 11 2.7 10.3 3.9Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                                        <path d="M12 9.5V13.5M12 16.8H12.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                    </svg>
+                                    <span>물타기 리스크 점검 (추가 하락 시)</span>
+                                </div>
+                                <p id="dcaRiskWarning" class="text-xs text-rose-900 leading-relaxed mt-2">
+                                    물타기를 하면 복구 문턱은 낮아지지만, 전체 투자금이 커집니다.
+                                </p>
+                            </div>
+                            <div class="mt-3 pt-2.5 border-t border-rose-200/80 flex items-start gap-1.5 text-[11px] text-rose-700 font-semibold">
+                                <svg class="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none">
+                                    <circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8"/>
+                                    <path d="M12 10.5V16M12 7.8H12.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                </svg>
+                                <span>핵심 원칙: 기업의 펀더멘털(실적·가치)이 훼손되지 않았을 때만 분할 매수가 유효합니다.</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- [서브탭 3] 복구 기간 & 적립식 로드맵 -->
+            <div id="subPanel-roadmap" class="lab-sub-panel hidden grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div class="lg:col-span-5 bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h2 class="inline-flex items-center gap-2 text-base font-extrabold text-slate-900">
+                                <span class="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-600 inline-flex items-center justify-center shrink-0">
+                                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                                        <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8"/>
+                                        <path d="M8 3V6.5M16 3V6.5M3.5 10H20.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                    </svg>
+                                </span>
+                                <span>복구 기간 &amp; 적립식 로드맵</span>
+                            </h2>
+                            <p class="text-xs text-slate-500 mt-0.5">기대 수익률과 매달 추가 납입금을 넣으면 본전 도달까지 걸리는 시간을 계산합니다.</p>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="window.syncRoadmapFromMain()"
+                                class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700">
+                                메인 값 동기화
+                            </button>
+                            <button type="button" onclick="window.resetLabTab('roadmap')"
+                                class="px-2 py-1 rounded-md text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-slate-100 transition-colors">
+                                초기화
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label for="roadInitial" class="text-xs font-bold text-slate-700">초기 투자 원금</label>
+                                <span id="roadInitialReadable" class="text-[11px] font-semibold text-indigo-600"></span>
+                            </div>
+                            <input id="roadInitial" type="text" inputmode="decimal" value="" placeholder="예: 100,000,000"
+                                class="comma-num-input w-full px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label for="roadCurrent" class="text-xs font-bold text-slate-700">현재 평가 금액</label>
+                                <span id="roadCurrentReadable" class="text-[11px] font-semibold text-emerald-700"></span>
+                            </div>
+                            <input id="roadCurrent" type="text" inputmode="decimal" value="" placeholder="예: 70,000,000"
+                                class="comma-num-input w-full px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                    </div>
+
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <label for="roadRate" class="text-xs font-bold text-slate-700">예상 목표 수익률 (%)</label>
+                            <div class="inline-flex bg-slate-100 p-0.5 rounded-lg">
+                                <button id="roadPeriodYear" type="button" onclick="window.setRoadmapPeriod('year')"
+                                    class="px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm">연 복리</button>
+                                <button id="roadPeriodMonth" type="button" onclick="window.setRoadmapPeriod('month')"
+                                    class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600">월 복리</button>
+                            </div>
+                        </div>
+                        <input id="roadRate" type="number" min="0" max="300" step="0.5" value="" placeholder="예: 12"
+                            class="w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label for="roadMonthlyAdd" class="text-xs font-bold text-slate-700">매월 추가 적립 금액 (미입력 시 순수 복리)</label>
+                            <span id="roadMonthlyAddReadable" class="text-[11px] font-semibold text-emerald-700"></span>
+                        </div>
+                        <input id="roadMonthlyAdd" type="text" inputmode="decimal" value="" placeholder="예: 1,000,000"
+                            class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-emerald-50/40 border border-emerald-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white placeholder:text-emerald-400/70 placeholder:font-medium">
+                    </div>
+                </div>
+
+                <div class="lg:col-span-7 space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div class="bg-slate-900 text-white rounded-2xl p-4 border border-slate-800">
+                            <div class="text-[11px] text-slate-400">적립식 포함 본전 도달</div>
+                            <div id="roadTimeWithAdd" class="text-2xl font-black text-emerald-400 mt-1">1년 8개월</div>
+                            <div id="roadSavedMonths" class="text-[11px] text-emerald-300 mt-1">적립 없을 때보다 1년 6개월 단축</div>
+                        </div>
+                        <div class="bg-white rounded-2xl p-4 border border-slate-200">
+                            <div class="text-[11px] text-slate-500">순수 복리(추가납입 0원)</div>
+                            <div id="roadTimePure" class="text-2xl font-black text-slate-900 mt-1">3년 2개월</div>
+                            <div class="text-[11px] text-slate-500 mt-1">기존 잔액만으로 회복</div>
+                        </div>
+                        <div class="bg-white rounded-2xl p-4 border border-slate-200">
+                            <div class="text-[11px] text-slate-500">도달 시 누적 총 원금</div>
+                            <div id="roadFinalPrincipal" class="text-xl font-black text-indigo-700 mt-1">1억 2,000만 원</div>
+                            <div id="roadTotalAddedText" class="text-[11px] text-slate-500 mt-1">추가 납입 합계 포함</div>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
+                        <div class="flex items-center justify-between mb-2">
+                            <h3 class="text-xs sm:text-sm font-extrabold text-slate-800">월별 자산 회복 경로 vs 총 투입 원금</h3>
+                            <span class="text-[11px] text-slate-500">두 선이 만나는 지점이 본전 도달 시점</span>
+                        </div>
+                        <div class="relative h-64">
+                            <canvas id="roadmapChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- [서브탭 4] 손절 vs 존버(교체매매) 비교기 -->
+            <div id="subPanel-compare" class="lab-sub-panel hidden grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div class="lg:col-span-5 bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h2 class="inline-flex items-center gap-2 text-base font-extrabold text-slate-900">
+                                <span class="w-7 h-7 rounded-lg bg-violet-50 border border-violet-200/80 text-violet-600 inline-flex items-center justify-center shrink-0">
+                                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                                        <path d="M12 4V20M7 20H17M5 8H19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                        <path d="M5 8L2.5 14C2.5 15.38 3.62 16.5 5 16.5C6.38 16.5 7.5 15.38 7.5 14L5 8Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                                        <path d="M19 8L16.5 14C16.5 15.38 17.62 16.5 19 16.5C20.38 16.5 21.5 15.38 21.5 14L19 8Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                                    </svg>
+                                </span>
+                                <span>손절(교체) vs 존버(보유) 비교기</span>
+                            </h2>
+                            <p class="text-xs text-slate-500 mt-0.5">현재 종목에 남는 것과 손절 후 더 나은 종목으로 갈아타는 것의 미래 잔액을 비교합니다.</p>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="window.syncCompareFromMain()"
+                                class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700">
+                                메인 값 동기화
+                            </button>
+                            <button type="button" onclick="window.resetLabTab('compare')"
+                                class="px-2 py-1 rounded-md text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-slate-100 transition-colors">
+                                초기화
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label for="cmpInitial" class="text-xs font-bold text-slate-700">초기 원금</label>
+                                <span id="cmpInitialReadable" class="text-[11px] font-semibold text-indigo-600"></span>
+                            </div>
+                            <input id="cmpInitial" type="text" inputmode="decimal" value="" placeholder="예: 100,000,000"
+                                class="comma-num-input w-full px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                        <div>
+                            <div class="flex items-center justify-between mb-1">
+                                <label for="cmpLossPct" class="text-xs font-bold text-slate-700">현재 손실률 (%)</label>
+                                <span id="cmpRemainReadable" class="text-[11px] font-semibold text-emerald-700"></span>
+                            </div>
+                            <input id="cmpLossPct" type="number" min="0" max="95" step="0.5" value="" placeholder="예: 30"
+                                class="w-full px-3 py-2 text-sm font-bold text-rose-600 bg-rose-50/40 border border-rose-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white placeholder:text-rose-300 placeholder:font-medium">
+                        </div>
+                    </div>
+
+                    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div class="text-xs font-extrabold text-slate-800">전략 A · 현재 종목 그대로 보유(존버)</div>
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="cmpHoldRate" class="text-xs text-slate-600">기대 연평균 수익률 (%)</label>
+                            <input id="cmpHoldRate" type="number" min="-50" max="200" step="0.5" value="" placeholder="예: 5"
+                                class="w-24 px-2.5 py-1.5 text-right text-sm font-bold bg-white border border-slate-300 rounded-lg placeholder:text-slate-300">
+                        </div>
+                    </div>
+
+                    <div class="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+                        <div class="text-xs font-extrabold text-indigo-900">전략 B · 손절 후 우량 자산으로 교체</div>
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="cmpSwitchRate" class="text-xs text-indigo-800">새 종목 기대 연수익률 (%)</label>
+                            <input id="cmpSwitchRate" type="number" min="-50" max="200" step="0.5" value="" placeholder="예: 15"
+                                class="w-24 px-2.5 py-1.5 text-right text-sm font-bold bg-white border border-indigo-300 rounded-lg placeholder:text-indigo-300">
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="cmpSwitchFee" class="text-xs text-indigo-800">교체 매매 왕복 비용 (%)</label>
+                            <input id="cmpSwitchFee" type="number" min="0" max="10" step="0.05" value="" placeholder="예: 0.40"
+                                class="w-24 px-2.5 py-1.5 text-right text-sm font-bold bg-white border border-indigo-300 rounded-lg placeholder:text-indigo-300">
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="flex justify-between text-xs font-bold text-slate-700 mb-1">
+                            <span>비교 기간</span>
+                            <span id="cmpHorizonLabel" class="text-indigo-700">5년 후 기준</span>
+                        </div>
+                        <input id="cmpHorizon" type="range" min="1" max="15" step="1" value="5" class="std-slider w-full">
+                    </div>
+                </div>
+
+                <div class="lg:col-span-7 space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div class="bg-white rounded-2xl p-4 border border-slate-200">
+                            <div class="text-[11px] font-bold text-slate-500">전략 A (존버) 예상 잔액</div>
+                            <div id="cmpHoldEndVal" class="text-xl font-black text-slate-800 mt-1">8,934만 원</div>
+                            <div id="cmpHoldBreak" class="text-[11px] text-slate-500 mt-1">본전까지 7.3년</div>
+                        </div>
+                        <div class="bg-slate-900 text-white rounded-2xl p-4 border border-slate-800">
+                            <div class="text-[11px] font-bold text-indigo-300">전략 B (교체) 예상 잔액</div>
+                            <div id="cmpSwitchEndVal" class="text-xl font-black text-emerald-400 mt-1">1억 4,023만 원</div>
+                            <div id="cmpSwitchBreak" class="text-[11px] text-emerald-300 mt-1">본전까지 2.6년</div>
+                        </div>
+                        <div class="bg-indigo-50 rounded-2xl p-4 border border-indigo-200">
+                            <div class="text-[11px] font-bold text-indigo-800">전략 간 기회비용 차이</div>
+                            <div id="cmpDiffVal" class="text-xl font-black text-indigo-700 mt-1">+5,089만 원</div>
+                            <div id="cmpWinnerText" class="text-[11px] text-indigo-700 mt-1">교체 매매가 유리</div>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
+                        <h3 class="text-xs sm:text-sm font-extrabold text-slate-800 mb-2">연도별 자산 성장 시뮬레이션 비교</h3>
+                        <div class="relative h-64">
+                            <canvas id="compareChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- [서브탭 5] 내 시나리오 암호화 저장 보드 -->
+            <div id="subPanel-scenarios" class="lab-sub-panel hidden space-y-4">
+                <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+                    <div class="space-y-1">
+                        <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
+                            <svg class="w-3.5 h-3.5 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                                <rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>
+                                <path d="M8 10.5V7.5C8 5.29 9.79 3.5 12 3.5C14.21 3.5 16 5.29 16 7.5V10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                            </svg>
+                            <span>AES-256-GCM 로컬 암호화 보관</span>
+                        </div>
+                        <h2 class="flex items-center gap-2 text-base font-extrabold text-slate-900 pt-0.5">
+                            <span class="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-600 inline-flex items-center justify-center shrink-0">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                                    <rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8"/>
+                                    <path d="M8 9.5H16M8 13.5H16M8 17.5H12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                </svg>
+                            </span>
+                            <span>내 계좌 · 종목별 복구 시나리오 보드</span>
+                        </h2>
+                        <p class="text-xs text-slate-500">저장한 금액 정보는 외부 서버로 전송되지 않으며 내 기기에만 암호화되어 안전하게 저장됩니다.</p>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input id="scenarioNameInput" type="text" maxlength="30" placeholder="시나리오 이름 (예: 메인 계좌)"
+                            class="px-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 w-48">
+                        <input id="scenarioNoteInput" type="text" maxlength="60" placeholder="메모 (선택)"
+                            class="px-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 w-44">
+                        <button type="button" onclick="window.saveCurrentScenarioFromBoard()"
+                            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors">
+                            현재 시뮬레이터 값 저장
+                        </button>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span id="scenarioCountText" class="text-xs font-bold text-slate-600">저장된 시나리오 0건</span>
+                        <div class="no-print flex items-center gap-2">
+                            <button type="button" onclick="window.print()"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">
+                                <svg class="w-3.5 h-3.5 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                                    <path d="M7 8V4H17V8M7 17H5C3.9 17 3 16.1 3 15V10.5C3 9.4 3.9 8.5 5 8.5H19C20.1 8.5 21 9.4 21 10.5V15C21 16.1 20.1 17 19 17H17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                                    <rect x="7" y="14" width="10" height="6" rx="1" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8"/>
+                                </svg>
+                                <span>인쇄 / PDF 저장</span>
+                            </button>
+                            <button type="button" onclick="window.clearAllScenarios()"
+                                class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700">
+                                전체 기록 안전 삭제
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="overflow-x-auto rounded-xl border border-slate-200">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-slate-900 text-white text-xs">
+                                    <th class="py-3 px-4 font-bold">시나리오명</th>
+                                    <th class="py-3 px-4 font-bold">초기 원금</th>
+                                    <th class="py-3 px-4 font-bold">손실률</th>
+                                    <th class="py-3 px-4 font-bold">남은 금액</th>
+                                    <th class="py-3 px-4 font-bold">복구 필요 상승률</th>
+                                    <th class="py-3 px-4 font-bold">등급</th>
+                                    <th class="py-3 px-4 font-bold">메모</th>
+                                    <th class="py-3 px-4 font-bold text-right no-print">관리</th>
+                                </tr>
+                            </thead>
+                            <tbody id="scenarioTableBody" class="divide-y divide-slate-100 text-xs">
+                                <tr>
+                                    <td colspan="8" class="py-10 text-center text-slate-400">
+                                        아직 저장된 시나리오가 없습니다. 상단에서 현재 시뮬레이터 조건을 저장해 비교해 보세요.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================ -->
+        <!-- [탭 3] 손익 비대칭성 가이드 (첨부 원본 HTML 100% 보존 참조)     -->
+        <!-- ============================================================ -->
+        <section id="panel-guide" class="hidden space-y-3">
+            <div class="no-print bg-white rounded-2xl px-4 py-3 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                    <span class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-bold">원본 100% 보존</span>
+                    <span class="text-xs sm:text-sm font-semibold text-slate-700">
+                        첨부하신 <strong>손익 비대칭성의 법칙</strong> 인포그래픽 전체(곡선 그래프 · 4가지 해설 · 4단계 위험 맵 · 20개 구간 표)입니다.
+                    </span>
+                </div>
+                <button type="button" onclick="window.switchMainTab('simulator')"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors">
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <path d="M15 18L9 12L15 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>실전 시뮬레이터로 돌아가기</span>
+                </button>
+            </div>
+
+            <iframe id="guideFrame" title="손익 비대칭성의 법칙 원본 가이드"
+                class="w-full rounded-2xl border border-slate-200 bg-white shadow-sm"
+                style="height: calc(100vh - 150px); min-height: 620px;"></iframe>
+        </section>
+    </main>
+
+    <!-- ================================================================ -->
+    <!-- 빠른 시나리오 저장 모달                                           -->
+    <!-- ================================================================ -->
+    <div id="quickSaveModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="inline-flex items-center gap-2 text-base font-extrabold text-slate-900">
+                    <span class="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-600 inline-flex items-center justify-center shrink-0">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                            <rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>
+                            <path d="M8 10.5V7.5C8 5.29 9.79 3.5 12 3.5C14.21 3.5 16 5.29 16 7.5V10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                        </svg>
+                    </span>
+                    <span>현재 시뮬레이션 암호화 저장</span>
+                </h3>
+                <button type="button" onclick="window.closeQuickSaveModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+            </div>
+            <div id="modalSummaryText" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 font-medium"></div>
+            <div class="space-y-3">
+                <div>
+                    <label for="modalScenarioName" class="block text-xs font-bold text-slate-700 mb-1">시나리오 이름</label>
+                    <input id="modalScenarioName" type="text" maxlength="30" placeholder="예: 삼성전자 계좌 / 2026 포트폴리오"
+                        class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div>
+                    <label for="modalScenarioNote" class="block text-xs font-bold text-slate-700 mb-1">메모 (선택)</label>
+                    <input id="modalScenarioNote" type="text" maxlength="60" placeholder="예: -30% 손절 기준 검토"
+                        class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+                <button type="button" onclick="window.closeQuickSaveModal()"
+                    class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">취소</button>
+                <button type="button" onclick="window.confirmQuickSave()"
+                    class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-bold text-white shadow-sm">암호화 저장</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- 보안 · 개인정보 보호 검증 모달                                    -->
+    <!-- ================================================================ -->
+    <div id="securityModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                            <path d="M12 2.5L4.5 5.5V11.5C4.5 16.4 7.7 20.8 12 22C16.3 20.8 19.5 16.4 19.5 11.5V5.5L12 2.5Z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+                            <path d="M9 12.2L11.2 14.4L15.5 9.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </span>
+                    <h3 class="text-base font-extrabold text-slate-900">보안 및 개인정보 보호 검증 정보</h3>
+                </div>
+                <button type="button" onclick="window.closeSecurityModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+            </div>
+
+            <div class="space-y-2.5 text-xs text-slate-700">
+                <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2.5">
+                    <span class="text-emerald-600 font-black mt-0.5">✓</span>
+                    <div>
+                        <strong class="text-emerald-900">외부 네트워크 통신 0건 (Zero-Network)</strong>
+                        <p class="text-emerald-800 mt-0.5">엄격한 CSP(<code class="bg-white/70 px-1 rounded">connect-src 'none'</code>)와 실행기 레벨 네트워크 차단으로 입력하신 원금·손실 데이터가 외부 서버로 전송될 수 없습니다.</p>
+                    </div>
+                </div>
+                <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex items-start gap-2.5">
+                    <span class="text-indigo-600 font-black mt-0.5">✓</span>
+                    <div>
+                        <strong class="text-indigo-900">강력한 로컬 AES-256-GCM 암호화 저장</strong>
+                        <p class="text-indigo-800 mt-0.5">현재 활성 보안 엔진: <strong id="activeCryptoEngineText">확인 중...</strong></p>
+                    </div>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2.5">
+                    <span class="text-slate-700 font-black mt-0.5">✓</span>
+                    <div>
+                        <strong class="text-slate-900">개인정보·계좌번호·트래커 일체 수집 안 함</strong>
+                        <p class="text-slate-600 mt-0.5">회원가입, 광고 SDK, 방문 통계, 브라우저 쿠키 캐시 없이 사용자 기기 메모리 안에서만 순수하게 계산합니다.</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end pt-1">
+                <button type="button" onclick="window.closeSecurityModal()"
+                    class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-bold text-white">확인</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- 기기별(iOS / Android / Windows / Mac) 앱 설치 안내 모달           -->
+    <!-- ================================================================ -->
+    <div id="installModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="inline-flex items-center gap-2 text-base font-extrabold text-slate-900">
+                    <span class="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-600 inline-flex items-center justify-center shrink-0">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none">
+                            <rect x="4" y="3" width="16" height="14" rx="2.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8"/>
+                            <path d="M12 7V13M12 13L9.5 10.5M12 13L14.5 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                            <path d="M8 21H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                        </svg>
+                    </span>
+                    <span>Windows · Mac · Android · iOS 설치 안내</span>
+                </h3>
+                <button type="button" onclick="window.closeInstallModal()" class="text-slate-400 hover:text-slate-700 font-bold text-sm">✕</button>
+            </div>
+            <div class="space-y-2.5 text-xs text-slate-700 leading-relaxed">
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <strong class="inline-flex items-center gap-1.5 text-slate-900">
+                        <svg class="w-3.5 h-3.5 text-slate-700" viewBox="0 0 24 24" fill="none">
+                            <rect x="6" y="2.5" width="12" height="19" rx="2.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/>
+                            <path d="M10.5 18H13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                        </svg>
+                        <span>iPhone / iPad (iOS Safari)</span>
+                    </strong>
+                    <p class="mt-0.5">웹 주소(PWA)를 Safari로 연 뒤 하단 <strong>공유</strong> 버튼 → <strong>'홈 화면에 추가'</strong>를 누르면 일반 앱처럼 아이콘이 생기고 오프라인에서도 실행됩니다.</p>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <strong class="inline-flex items-center gap-1.5 text-slate-900">
+                        <svg class="w-3.5 h-3.5 text-emerald-600" viewBox="0 0 24 24" fill="none">
+                            <rect x="6" y="2.5" width="12" height="19" rx="2.5" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/>
+                            <path d="M9.5 10.5L11.2 12.2L14.8 8.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span>Android (Chrome / 삼성 인터넷)</span>
+                    </strong>
+                    <p class="mt-0.5">오른쪽 위 메뉴(⋮) → <strong>'앱 설치'</strong> 또는 <strong>'홈 화면에 추가'</strong>를 선택하면 앱 서랍에 정식 설치됩니다.</p>
+                </div>
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <strong class="inline-flex items-center gap-1.5 text-slate-900">
+                        <svg class="w-3.5 h-3.5 text-indigo-600" viewBox="0 0 24 24" fill="none">
+                            <rect x="3" y="4" width="18" height="12.5" rx="2" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8"/>
+                            <path d="M2 19.5H22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                        </svg>
+                        <span>Windows PC · 다른 MacBook</span>
+                    </strong>
+                    <p class="mt-0.5">배포 패키지의 Windows 전용 <code class="bg-white px-1 rounded border">.zip(.exe)</code> / Mac 공용 <code class="bg-white px-1 rounded border">.dmg</code> 파일을 쓰시거나, 브라우저 주소창 오른쪽 <strong>'앱 설치'</strong> 아이콘을 클릭하세요.</p>
+                </div>
+            </div>
+            <div class="flex justify-end pt-1">
+                <button type="button" onclick="window.closeInstallModal()"
+                    class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-bold text-white">닫기</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 핵심 계산·차트·네이티브 연동 스크립트 -->
+    <script src="./app.js"></script>
+</body>
+</html>

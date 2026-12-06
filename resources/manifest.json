@@ -1,0 +1,26 @@
+{
+  "name": "손실복구 시뮬레이터 — 주식 원금 복구 & 전략 계산기",
+  "short_name": "손실복구",
+  "description": "원금과 손실률·손실금액을 입력해 복구 필요 상승률과 물타기·적립식 로드맵·손절 비교를 계산하는 오프라인 보안 시뮬레이터",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

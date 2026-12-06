@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- macOS Finder와 Dock에 표시되는 앱 이름 -->
+    <key>CFBundleName</key>
+    <string>손실복구 시뮬레이터</string>
+
+    <key>CFBundleDisplayName</key>
+    <string>손실복구 시뮬레이터</string>
+
+    <!-- 앱을 고유하게 식별하는 번들 ID -->
+    <key>CFBundleIdentifier</key>
+    <string>com.jake.loss-recovery-simulator</string>
+
+    <!-- Contents/MacOS/ 폴더 안에 들어갈 실제 실행 파일 이름 -->
+    <key>CFBundleExecutable</key>
+    <string>LossRecoverySimulator</string>
+
+    <!-- Contents/Resources/ 폴더 안의 아이콘 파일 이름 (.icns 확장자 생략) -->
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+
+    <!-- 앱 버전 정보 -->
+    <key>CFBundleVersion</key>
+    <string>2.1.0</string>
+
+    <key>CFBundleShortVersionString</key>
+    <string>2.1.0</string>
+
+    <!-- [보안] 임의의 평문 HTTP 통신 차단 -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <false/>
+    </dict>
+
+    <!-- 일반 macOS 애플리케이션 패키지임을 명시 -->
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+
+    <!-- 최소 지원 macOS 버전 (Ventura 13.0 이상) -->
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+
+    <!-- 레티나(고해상도) 디스플레이 선명한 렌더링 활성화 -->
+    <key>NSHighResolutionCapable</key>
+    <true/>
+
+    <!-- AppKit 기본 앱 클래스 지정 -->
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+</dict>
+</plist>

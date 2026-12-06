@@ -1,0 +1,233 @@
+/**
+ * 손실복구 시뮬레이터 v2.1 — Windows(Electron) 보안 실행 메인 프로세스
+ *
+ * [핵심 보안 설계]
+ * 1. Zero-Network: session.webRequest.onBeforeRequest로 file:// 이외의 모든 외부 통신을 100% 차단합니다.
+ * 2. Sandbox & Context Isolation: 웹 페이지가 Node.js나 사용자 PC 파일 시스템에 직접 접근할 수 없습니다.
+ * 3. DPAPI + AES-256-GCM 암호화: 시나리오 데이터는 Windows DPAPI(safeStorage)로 보호된 키와
+ *    AES-256-GCM 암호화로만 로컬에 저장됩니다.
+ */
+
+const { app, BrowserWindow, Menu, ipcMain, session, safeStorage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+
+// 사용자 데이터 저장 경로 (Windows: %APPDATA%\LossRecoverySimulator)
+function getStoragePaths() {
+    const dir = app.getPath('userData');
+    return {
+        dir,
+        keyFile: path.join(dir, 'master.key.enc'),
+        dataFile: path.join(dir, 'scenarios.enc')
+    };
+}
+
+/**
+ * 256비트 대칭 마스터 키를 불러오거나 최초 실행 시 새로 생성합니다.
+ * Electron safeStorage가 활성화되어 있으면 Windows DPAPI로 키 자체를 한 번 더 암호화합니다.
+ */
+function loadOrCreateMasterKey() {
+    const { dir, keyFile } = getStoragePaths();
+    fs.mkdirSync(dir, { recursive: true });
+
+    if (fs.existsSync(keyFile)) {
+        const stored = fs.readFileSync(keyFile);
+        if (safeStorage.isEncryptionAvailable()) {
+            const hexKey = safeStorage.decryptString(stored);
+            const buf = Buffer.from(hexKey, 'hex');
+            if (buf.length === 32) return buf;
+        } else if (stored.length === 32) {
+            return stored;
+        }
+    }
+
+    const newKey = crypto.randomBytes(32);
+    if (safeStorage.isEncryptionAvailable()) {
+        const encryptedKey = safeStorage.encryptString(newKey.toString('hex'));
+        fs.writeFileSync(keyFile, encryptedKey, { mode: 0o600 });
+    } else {
+        fs.writeFileSync(keyFile, newKey, { mode: 0o600 });
+    }
+    return newKey;
+}
+
+/** 평문 UTF-8 JSON 문자열을 AES-256-GCM으로 암호화해 저장합니다. */
+function saveEncryptedScenarios(plaintextJson) {
+    const { dataFile } = getStoragePaths();
+    const key = loadOrCreateMasterKey();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([cipher.update(plaintextJson, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+
+    // 포맷: [12바이트 IV][16바이트 인증 태그][암호문]
+    const combined = Buffer.concat([iv, tag, encrypted]);
+    fs.writeFileSync(dataFile, combined, { mode: 0o600 });
+}
+
+/** 디스크의 암호화 파일을 복호화해 JSON 문자열을 반환합니다. */
+function loadEncryptedScenarios() {
+    const { dataFile } = getStoragePaths();
+    if (!fs.existsSync(dataFile)) {
+        return '[]';
+    }
+    const combined = fs.readFileSync(dataFile);
+    if (combined.length < 28) return '[]';
+
+    const key = loadOrCreateMasterKey();
+    const iv = combined.subarray(0, 12);
+    const tag = combined.subarray(12, 28);
+    const ciphertext = combined.subarray(28);
+
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return decrypted.toString('utf8');
+}
+
+function clearEncryptedScenarios() {
+    const { dataFile } = getStoragePaths();
+    if (fs.existsSync(dataFile)) {
+        fs.unlinkSync(dataFile);
+    }
+}
+
+let mainWindow = null;
+
+function createWindow() {
+    mainWindow = new BrowserWindow({
+        width: 1240,
+        height: 880,
+        minWidth: 640,
+        minHeight: 640,
+        title: '손실복구 시뮬레이터 — 주식 원금 복구 & 전략 계산기',
+        backgroundColor: '#f8fafc',
+        icon: path.join(__dirname, 'assets', 'icon.png'),
+        webPreferences: {
+            preload: path.join(__dirname, 'preload.js'),
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false
+        }
+    });
+
+    // 로컬 번들 내부의 web/index.html만 로드합니다.
+    const indexPath = path.join(__dirname, 'web', 'index.html');
+    mainWindow.loadFile(indexPath);
+
+    // [보안] 임의의 외부 페이지 이동 및 새 창 열기를 전면 차단합니다.
+    mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    mainWindow.webContents.on('will-navigate', (event, url) => {
+        if (!url.startsWith('file://')) {
+            event.preventDefault();
+        }
+    });
+
+    setupApplicationMenu();
+}
+
+function setupApplicationMenu() {
+    const template = [
+        {
+            label: '파일(&F)',
+            submenu: [
+                {
+                    label: '초기화 (새로고침)',
+                    accelerator: 'CmdOrCtrl+R',
+                    click: () => mainWindow && mainWindow.reload()
+                },
+                {
+                    label: '인쇄 / PDF 저장...',
+                    accelerator: 'CmdOrCtrl+P',
+                    click: () => mainWindow && mainWindow.webContents.print()
+                },
+                { type: 'separator' },
+                { label: '종료', role: 'quit' }
+            ]
+        },
+        {
+            label: '편집(&E)',
+            submenu: [
+                { label: '오려두기', role: 'cut' },
+                { label: '복사', role: 'copy' },
+                { label: '붙여넣기', role: 'paste' },
+                { label: '전체 선택', role: 'selectAll' }
+            ]
+        },
+        {
+            label: '보기(&V)',
+            submenu: [
+                {
+                    label: '실전 시뮬레이터',
+                    accelerator: 'CmdOrCtrl+1',
+                    click: () => mainWindow && mainWindow.webContents.executeJavaScript("window.switchMainTab && window.switchMainTab('simulator')")
+                },
+                {
+                    label: '전략 실험실',
+                    accelerator: 'CmdOrCtrl+2',
+                    click: () => mainWindow && mainWindow.webContents.executeJavaScript("window.switchMainTab && window.switchMainTab('lab')")
+                },
+                {
+                    label: '손익 비대칭성 가이드',
+                    accelerator: 'CmdOrCtrl+3',
+                    click: () => mainWindow && mainWindow.webContents.executeJavaScript("window.switchMainTab && window.switchMainTab('guide')")
+                },
+                { type: 'separator' },
+                { label: '확대', role: 'zoomIn' },
+                { label: '축소', role: 'zoomOut' },
+                { label: '실제 크기', role: 'resetZoom' },
+                { type: 'separator' },
+                { label: '전체 화면', role: 'togglefullscreen' }
+            ]
+        }
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+app.whenReady().then(() => {
+    // [보안 핵심] file:// 로컬 리소스 외의 모든 외부 HTTP/HTTPS/WebSocket 네트워크 요청을 100% 차단합니다.
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+        if (details.url.startsWith('file://') || details.url.startsWith('data:') || details.url.startsWith('blob:')) {
+            callback({ cancel: false });
+        } else {
+            callback({ cancel: true });
+        }
+    });
+
+    // IPC 암호화 저장소 핸들러 등록
+    ipcMain.handle('scenarios:load', () => {
+        try {
+            return loadEncryptedScenarios();
+        } catch (err) {
+            return '[]';
+        }
+    });
+
+    ipcMain.handle('scenarios:save', (_event, jsonStr) => {
+        try {
+            if (typeof jsonStr !== 'string') return false;
+            saveEncryptedScenarios(jsonStr);
+            return true;
+        } catch (err) {
+            return false;
+        }
+    });
+
+    ipcMain.handle('scenarios:clear', () => {
+        clearEncryptedScenarios();
+        return true;
+    });
+
+    createWindow();
+
+    app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+});
+
+app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+});

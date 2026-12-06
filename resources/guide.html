@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- [보안] 외부 네트워크 연결(connect-src 'none') 및 외부 스크립트 로드를 전면 차단 -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
+    <title>손익 비대칭성의 법칙 | 주식 투자 리스크 인포그래픽</title>
+    <!-- Tailwind CSS 로드 (오프라인 로컬 번들) -->
+    <script src="./vendor/tailwindcss.js"></script>
+    <!-- Chart.js 로드 (데이터 시각화용, 오프라인 로컬 번들) -->
+    <script src="./vendor/chart.umd.min.js"></script>
+    <!-- [보안/오프라인] 외부 폰트 서버 접속을 차단하고 시스템 기본 고딕 폰트를 사용합니다.
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+    -->
+    
+    <script>
+        // Tailwind 커스텀 설정
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans KR"', 'Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        slate: {
+                            850: '#151e2e',
+                            950: '#0b1120',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 커스텀 스크롤바 및 슬라이더 미세 조정 */
+        body {
+            font-family: 'Noto Sans KR', 'Inter', sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+            -webkit-font-smoothing: antialiased;
+        }
+        /* 범위 슬라이더 스타일링 */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 10px;
+            border-radius: 9999px;
+            background: linear-gradient(90deg, #10b981 0%, #f59e0b 30%, #ef4444 65%, #881337 100%);
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            background: #ffffff;
+            border: 4px solid #0f172a;
+            margin-top: -7px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.25);
+            transition: transform 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 selection:bg-rose-200 selection:text-rose-900">
+
+    <!-- 전체 인포그래픽 컨테이너 -->
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8 sm:space-y-12">
+
+        <!-- ========================================== -->
+        <!-- 1. 히어로 배너 (인포그래픽 헤더)              -->
+        <!-- ========================================== -->
+        <header class="relative overflow-hidden rounded-3xl bg-slate-900 text-white p-6 sm:p-10 lg:p-12 shadow-2xl border border-slate-800">
+            <!-- 배경 장식 그라데이션 -->
+            <div class="absolute -top-24 -right-24 w-72 h-72 bg-rose-600/20 rounded-full blur-3xl pointer-events-none"></div>
+            <div class="absolute -bottom-24 -left-24 w-72 h-72 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none"></div>
+
+            <div class="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
+                <div class="space-y-4 max-w-2xl">
+                    <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-500/20 border border-rose-400/30 text-rose-300 text-xs sm:text-sm font-semibold tracking-wide">
+                        <span class="w-2 h-2 rounded-full bg-rose-400 animate-pulse"></span>
+                        STOCK INVESTMENT MATHEMATICS
+                    </div>
+                    <h1 class="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight">
+                        손익 비대칭성의 법칙<br>
+                        <span class="text-transparent bg-clip-text bg-gradient-to-r from-rose-400 via-amber-300 to-emerald-300">
+                            왜 잃지 않는 투자가 최우선인가?
+                        </span>
+                    </h1>
+                    <p class="text-slate-300 text-sm sm:text-base lg:text-lg leading-relaxed">
+                        주식 시장에서 <strong>손실률과 원금 복구 수익률은 1:1로 비례하지 않습니다.</strong> 
+                        원금이 줄어들수록 본전을 찾기 위해 필요한 수익률은 기하급수적으로 폭증하며, 
+                        특정 임계점을 넘는 순간 회복은 수학적·심리적으로 불가능에 가까워집니다.
+                    </p>
+                </div>
+
+                <!-- 핵심 수학 공식 카드 -->
+                <div class="bg-slate-800/80 backdrop-blur-md border border-slate-700/80 rounded-2xl p-5 sm:p-6 shrink-0 lg:w-72 shadow-lg">
+                    <div class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">원금 복구 수익률 공식</div>
+                    <div class="flex items-center justify-center py-3 px-4 bg-slate-950/70 rounded-xl border border-slate-700/50 font-mono text-lg sm:text-xl font-bold text-amber-300">
+                        R = L / (1 - L)
+                    </div>
+                    <div class="mt-3 text-xs text-slate-300 space-y-1">
+                        <div class="flex justify-between">
+                            <span class="text-slate-400">L (손실률)</span>
+                            <span class="font-semibold text-rose-400">-50% 일 때</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-slate-400">R (필요 수익률)</span>
+                            <span class="font-semibold text-emerald-400">+100% (2배)</span>
+                        </div>
+                        <div class="flex justify-between pt-1 border-t border-slate-700/60">
+                            <span class="text-slate-400">L = -95% 일 때</span>
+                            <span class="font-bold text-rose-300">+1,900% (20배)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- ========================================== -->
+        <!-- 2. 핵심 수치 하이라이트 (3 Key Milestones)   -->
+        <!-- ========================================== -->
+        <section aria-label="핵심 구간 요약" class="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+            <!-- 카드 1 -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 text-xs font-bold">경고 임계점</span>
+                    <span class="text-xs font-semibold text-slate-400">1.43배 필요</span>
+                </div>
+                <div class="flex items-baseline gap-2">
+                    <span class="text-3xl font-black text-slate-900">-30%</span>
+                    <span class="text-slate-400 font-bold">→</span>
+                    <span class="text-3xl font-black text-amber-600">+43%</span>
+                </div>
+                <p class="mt-3 text-sm text-slate-600 leading-relaxed">
+                    손실이 30%에 도달하면 복구에 43%가 필요합니다. 이 구간부터 단순 반등만으로는 본전 회복이 버거워지기 시작합니다.
+                </p>
+            </div>
+
+            <!-- 카드 2 -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 hover:shadow-md transition-shadow">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 text-xs font-bold">반토막의 함정</span>
+                    <span class="text-xs font-semibold text-slate-400">2.00배 필요</span>
+                </div>
+                <div class="flex items-baseline gap-2">
+                    <span class="text-3xl font-black text-slate-900">-50%</span>
+                    <span class="text-slate-400 font-bold">→</span>
+                    <span class="text-3xl font-black text-rose-600">+100%</span>
+                </div>
+                <p class="mt-3 text-sm text-slate-600 leading-relaxed">
+                    계좌가 반토막(-50%) 나면 남은 돈으로 <strong>정확히 2배(+100%)</strong>를 벌어야 원점입니다. 떨어질 때보다 2배의 노력이 듭니다.
+                </p>
+            </div>
+
+            <!-- 카드 3 -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-rose-200 bg-gradient-to-br from-white to-rose-50/50 hover:shadow-md transition-shadow">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="px-2.5 py-1 rounded-lg bg-rose-900 text-white text-xs font-bold">회복 불능 구간</span>
+                    <span class="text-xs font-semibold text-rose-600">20.0배 필요</span>
+                </div>
+                <div class="flex items-baseline gap-2">
+                    <span class="text-3xl font-black text-slate-900">-95%</span>
+                    <span class="text-slate-400 font-bold">→</span>
+                    <span class="text-3xl font-black text-rose-700">+1,900%</span>
+                </div>
+                <p class="mt-3 text-sm text-slate-600 leading-relaxed">
+                    95% 손실 시 남은 5%로 20배를 만들어야 합니다. 주식 시장에서 20배 종목을 찾는 것은 사실상 기적에 가깝습니다.
+                </p>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- 3. 메인 데이터 시각화 (Chart.js 곡선 그래프)  -->
+        <!-- ========================================== -->
+        <section class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                    <h2 class="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
+                        <span class="w-3 h-7 rounded-full bg-rose-600 inline-block"></span>
+                        손실률 대비 원금 복구 필요 수익률 곡선
+                    </h2>
+                    <p class="text-sm text-slate-500 mt-1">
+                        초반에는 완만하던 그래프가 <strong class="text-slate-700">손실 50%를 기점으로 수직 상승(J-Curve)</strong>하는 비대칭 구조를 확인하세요.
+                    </p>
+                </div>
+                <!-- 차트 보기 모드 전환 버튼 -->
+                <div class="inline-flex rounded-xl bg-slate-100 p-1 self-start sm:self-auto">
+                    <button id="btnLinear" class="px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-slate-900 shadow-sm transition-all">
+                        전체 구간 (1~95%)
+                    </button>
+                    <button id="btnFocus" class="px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition-all">
+                        실전 관리 구간 (1~60%)
+                    </button>
+                </div>
+            </div>
+
+            <!-- 차트 캔버스 래퍼 -->
+            <div class="relative w-full h-72 sm:h-96">
+                <canvas id="asymmetryChart"></canvas>
+            </div>
+
+            <!-- 차트 범례 설명 -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs sm:text-sm text-slate-600">
+                <div class="flex items-start gap-2.5">
+                    <span class="w-3 h-3 rounded-full bg-rose-600 mt-1 shrink-0"></span>
+                    <span><strong>실제 필요 수익률 (곡선):</strong> 손실이 커질수록 분모(남은 원금)가 작아져 기울기가 가파르게 치솟습니다.</span>
+                </div>
+                <div class="flex items-start gap-2.5">
+                    <span class="w-3 h-3 rounded-full bg-slate-400 mt-1 shrink-0"></span>
+                    <span><strong>대칭 기준선 (점선):</strong> 만약 손익이 대칭(1:1)이었다면 나타났을 가상의 직선입니다. 두 선의 간격이 곧 <em>'손실의 페널티'</em>입니다.</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- 4. 인터랙티브 계좌 복구 시뮬레이터            -->
+        <!-- ========================================== -->
+        <section class="bg-slate-900 text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-800 space-y-6">
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+                <div>
+                    <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">INTERACTIVE SIMULATOR</span>
+                    <h2 class="text-xl sm:text-2xl font-bold mt-1">내 계좌 손실 복구 시뮬레이터</h2>
+                    <p class="text-sm text-slate-400 mt-1">슬라이더를 움직여 손실률에 따른 잔액 변화와 <strong>연 10% 복리 수익 시 원금 회복 기간</strong>을 체감해 보세요.</p>
+                </div>
+                <!-- 투자 원금 선택 -->
+                <div class="flex items-center gap-2 bg-slate-800 p-1.5 rounded-xl border border-slate-700 self-start md:self-auto">
+                    <span class="text-xs text-slate-400 pl-2">초기 원금:</span>
+                    <select id="capitalSelect" class="bg-slate-900 text-white text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg border border-slate-700 focus:outline-none focus:border-emerald-400">
+                        <option value="1000">1,000만 원</option>
+                        <option value="5000">5,000만 원</option>
+                        <option value="10000" selected>1억 원</option>
+                        <option value="50000">5억 원</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- 슬라이더 영역 -->
+            <div class="bg-slate-800/70 rounded-2xl p-5 sm:p-6 border border-slate-700/80 space-y-5">
+                <div class="flex items-center justify-between">
+                    <label for="lossSlider" class="text-sm font-semibold text-slate-300">현재 손실률 선택</label>
+                    <div class="flex items-center gap-2">
+                        <span id="simZoneBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">위험 구간</span>
+                        <span id="simLossDisplay" class="text-2xl sm:text-3xl font-black text-rose-400">-50%</span>
+                    </div>
+                </div>
+
+                <input type="range" id="lossSlider" min="1" max="95" value="50" class="w-full">
+
+                <!-- 빠른 선택 버튼 -->
+                <div class="flex flex-wrap gap-2 pt-1">
+                    <button type="button" data-loss="10" class="quick-loss-btn px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold transition-colors">-10%</button>
+                    <button type="button" data-loss="20" class="quick-loss-btn px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold transition-colors">-20%</button>
+                    <button type="button" data-loss="30" class="quick-loss-btn px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold transition-colors">-30%</button>
+                    <button type="button" data-loss="50" class="quick-loss-btn px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold transition-colors">-50%</button>
+                    <button type="button" data-loss="75" class="quick-loss-btn px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold transition-colors">-75%</button>
+                    <button type="button" data-loss="90" class="quick-loss-btn px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold transition-colors">-90%</button>
+                    <button type="button" data-loss="95" class="quick-loss-btn px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold transition-colors">-95%</button>
+                </div>
+            </div>
+
+            <!-- 시뮬레이션 결과 대시보드 (4칸) -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div class="bg-slate-800/90 rounded-2xl p-4 border border-slate-700/70">
+                    <div class="text-xs text-slate-400">남은 평가 금액</div>
+                    <div id="simRemaining" class="text-lg sm:text-2xl font-black text-white mt-1">5,000만 원</div>
+                    <div id="simLostAmount" class="text-xs text-rose-400 mt-1">(-5,000만 원 손실)</div>
+                </div>
+                <div class="bg-slate-800/90 rounded-2xl p-4 border border-slate-700/70">
+                    <div class="text-xs text-slate-400">원금 복구 필요 수익률</div>
+                    <div id="simRequiredGain" class="text-lg sm:text-2xl font-black text-amber-400 mt-1">+100%</div>
+                    <div id="simMultiplier" class="text-xs text-slate-300 mt-1">남은 돈의 2.00배</div>
+                </div>
+                <div class="bg-slate-800/90 rounded-2xl p-4 border border-slate-700/70">
+                    <div class="text-xs text-slate-400">연 10% 수익 시 복구 기간</div>
+                    <div id="simYears10" class="text-lg sm:text-2xl font-black text-emerald-400 mt-1">7.3년</div>
+                    <div class="text-xs text-slate-400 mt-1">복리 수익 기준</div>
+                </div>
+                <div class="bg-slate-800/90 rounded-2xl p-4 border border-slate-700/70">
+                    <div class="text-xs text-slate-400">연 20% 수익 시 복구 기간</div>
+                    <div id="simYears20" class="text-lg sm:text-2xl font-black text-sky-400 mt-1">3.8년</div>
+                    <div class="text-xs text-slate-400 mt-1">워런 버핏급 수익률</div>
+                </div>
+            </div>
+
+            <!-- 시각적 잔액 게이지 바 -->
+            <div class="space-y-2">
+                <div class="flex justify-between text-xs text-slate-400">
+                    <span>남은 원금 비중</span>
+                    <span>증발한 원금 비중</span>
+                </div>
+                <div class="w-full h-4 bg-rose-950 rounded-full overflow-hidden flex border border-slate-700">
+                    <div id="simBarRemaining" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300" style="width: 50%;"></div>
+                    <div id="simBarLost" class="h-full bg-rose-600/80 transition-all duration-300" style="width: 50%;"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- 5. 심층 해설: 손익 비대칭성이 의미하는 4가지 진실 -->
+        <!-- ========================================== -->
+        <section class="space-y-6">
+            <div class="text-center max-w-2xl mx-auto space-y-2">
+                <span class="text-xs font-bold uppercase tracking-widest text-indigo-600">DEEP INSIGHTS</span>
+                <h2 class="text-2xl sm:text-3xl font-black text-slate-900">이 숫자들이 투자자에게 던지는 4가지 깊은 의미</h2>
+                <p class="text-sm sm:text-base text-slate-600">단순한 산수처럼 보이지만, 이 비대칭성은 장기 투자의 성패를 가르는 가장 강력한 물리 법칙입니다.</p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
+                <!-- 의미 1 -->
+                <article class="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-slate-200 flex flex-col justify-between">
+                    <div>
+                        <div class="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-black text-xl mb-4">01</div>
+                        <h3 class="text-lg sm:text-xl font-bold text-slate-900 mb-2">기준점 축소의 역설 (Base Effect)</h3>
+                        <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+                            1,000만 원에서 50%를 잃으면 500만 원이 됩니다. 이제 당신의 투자 무기는 절반으로 줄어들었습니다. 
+                            줄어든 500만 원에서 다시 50%를 벌어도 750만 원에 불과합니다. 
+                            <strong>손실은 큰 분모에서 빠져나가고, 복구는 작아진 분모에서 시작해야 하기 때문</strong>에 기울어진 운동장이 만들어집니다.
+                        </p>
+                    </div>
+                    <div class="mt-5 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm font-medium text-slate-700">
+                        💡 <strong>핵심:</strong> 100 → <span class="text-rose-600 font-bold">(-50%)</span> → 50 → <span class="text-emerald-600 font-bold">(+50%)</span> → <span class="underline font-bold">75 (여전히 -25% 손실!)</span>
+                    </div>
+                </article>
+
+                <!-- 의미 2 -->
+                <article class="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-slate-200 flex flex-col justify-between">
+                    <div>
+                        <div class="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center font-black text-xl mb-4">02</div>
+                        <h3 class="text-lg sm:text-xl font-bold text-slate-900 mb-2">변동성 끌림 (Volatility Drag)과 복리 파괴</h3>
+                        <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+                            주식 수익률은 더하기(산술평균)가 아니라 곱하기(기하평균)로 작동합니다. 
+                            변동성이 큰 종목에서 +50%와 -50%를 반복하면 평균 수익률은 0%처럼 보이지만, 실제 계좌는 매 사이클마다 25%씩 쪼그라듭니다. 
+                            <strong>큰 낙폭(MDD)을 한 번 맞는 순간, 수년간 쌓아온 복리의 마법이 단숨에 초기화</strong>됩니다.
+                        </p>
+                    </div>
+                    <div class="mt-5 p-3.5 rounded-xl bg-rose-50/70 border border-rose-200/60 text-xs sm:text-sm font-medium text-rose-900">
+                        ⚠️ <strong>교훈:</strong> 연평균 15%의 꾸준한 수익이 [+50%, -20%]의 롤러코스터보다 훨씬 큰 부를 만듭니다.
+                    </div>
+                </article>
+
+                <!-- 의미 3 -->
+                <article class="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-slate-200 flex flex-col justify-between">
+                    <div>
+                        <div class="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-black text-xl mb-4">03</div>
+                        <h3 class="text-lg sm:text-xl font-bold text-slate-900 mb-2">심리적 마비와 '본전 심리'의 늪</h3>
+                        <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+                            손실이 -10%일 때는 손절을 결단할 수 있지만, -40%를 넘어가면 이성적 판단이 마비됩니다. 
+                            "조금만 오르면 팔아야지"라는 본전 심리에 갇혀 비자발적 장기 투자자가 되거나, 
+                            단번에 100%~300%를 만회하려다 <strong>레버리지·테마주·물타기 같은 극단적 도박</strong>으로 계좌가 완전히 망가지게 됩니다.
+                        </p>
+                    </div>
+                    <div class="mt-5 p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/60 text-xs sm:text-sm font-medium text-amber-900">
+                        🧠 <strong>행동재무학:</strong> 인간은 같은 크기의 이익보다 손실의 고통을 약 2~2.5배 더 크게 느낍니다(손실 회피 편향).
+                    </div>
+                </article>
+
+                <!-- 의미 4 -->
+                <article class="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-slate-200 flex flex-col justify-between">
+                    <div>
+                        <div class="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-black text-xl mb-4">04</div>
+                        <h3 class="text-lg sm:text-xl font-bold text-slate-900 mb-2">시간과 기회비용의 치명적 상실</h3>
+                        <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+                            -75% 손실을 입으면 원금 복구에 +300%(4배)가 필요합니다. 시장 평균 수익률(연 10%)로 굴린다면 
+                            <strong>오직 본전만 찾는 데 무려 14.5년</strong>이 걸립니다. 남들이 자산을 불릴 황금 같은 15년을 제자리로 돌아오는 데 허비하게 되는 것, 
+                            이것이 손익 비대칭성이 숨기고 있는 가장 무서운 <em>'시간의 비용'</em>입니다.
+                        </p>
+                    </div>
+                    <div class="mt-5 p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/60 text-xs sm:text-sm font-medium text-emerald-900">
+                        ⏳ <strong>워런 버핏의 제1원칙:</strong> "절대 돈을 잃지 마라. 제2원칙은 제1원칙을 절대 잊지 마라."
+                    </div>
+                </article>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- 6. 4단계 위험 구간 맵 (Risk Zone Breakdown)  -->
+        <!-- ========================================== -->
+        <section class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-6">
+            <div>
+                <h2 class="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
+                    <span class="w-3 h-7 rounded-full bg-indigo-600 inline-block"></span>
+                    손실률 구간별 위험도 및 대응 전략
+                </h2>
+                <p class="text-sm text-slate-500 mt-1">손실이 어느 구간에 위치하느냐에 따라 투자 전략은 완전히 달라져야 합니다.</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <!-- 단계 1 -->
+                <div class="rounded-2xl p-5 bg-emerald-50/60 border border-emerald-200 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-600 text-white">1단계 · 관리 가능</span>
+                        <span class="text-sm font-black text-emerald-800">-1% ~ -15%</span>
+                    </div>
+                    <div class="text-xs font-semibold text-emerald-700">필요 수익률: +1% ~ +18%</div>
+                    <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                        주식 시장의 자연스러운 변동성 범위입니다. 비대칭성이 미미하므로 투자 아이디어가 훼손되었다면 <strong>가장 부담 없이 손절·교체할 수 있는 골든타임</strong>입니다.
+                    </p>
+                </div>
+
+                <!-- 단계 2 -->
+                <div class="rounded-2xl p-5 bg-amber-50/60 border border-amber-200 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-500 text-white">2단계 · 주의 경보</span>
+                        <span class="text-sm font-black text-amber-800">-20% ~ -35%</span>
+                    </div>
+                    <div class="text-xs font-semibold text-amber-700">필요 수익률: +25% ~ +54%</div>
+                    <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                        비대칭 격차가 본격적으로 벌어집니다. -35% 손실 시 54%가 필요하므로 <strong>기계적 손절 라인의 마지노선</strong>이자 포트폴리오 리밸런싱이 필수인 구간입니다.
+                    </p>
+                </div>
+
+                <!-- 단계 3 -->
+                <div class="rounded-2xl p-5 bg-orange-50/70 border border-orange-200 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-orange-600 text-white">3단계 · 고위험</span>
+                        <span class="text-sm font-black text-orange-800">-40% ~ -65%</span>
+                    </div>
+                    <div class="text-xs font-semibold text-orange-700">필요 수익률: +67% ~ +186%</div>
+                    <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                        원금의 절반 이상이 증발하여 2~3배 가까운 수익이 필요합니다. <strong>단순 존버는 위험</strong>하며, 펀더멘털을 냉정히 재검토해 회복 불가 시 과감한 정리가 필요합니다.
+                    </p>
+                </div>
+
+                <!-- 단계 4 -->
+                <div class="rounded-2xl p-5 bg-rose-50/80 border border-rose-300 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-rose-700 text-white">4단계 · 치명적</span>
+                        <span class="text-sm font-black text-rose-900">-70% ~ -95%</span>
+                    </div>
+                    <div class="text-xs font-semibold text-rose-700">필요 수익률: +233% ~ +1,900%</div>
+                    <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                        수학적 회복 불능 구간입니다. 텐배거(10배) 이상이 나와야 본전입니다. <strong>애초에 이 구간에 절대 진입하지 않는 것</strong>만이 유일하고 완벽한 해법입니다.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- 7. 전체 데이터 레퍼런스 테이블 (첨부 데이터 기반) -->
+        <!-- ========================================== -->
+        <section class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
+                        <span class="w-3 h-7 rounded-full bg-slate-800 inline-block"></span>
+                        손익 비대칭성 전체 데이터 표
+                    </h2>
+                    <p class="text-sm text-slate-500 mt-1">첨부된 20개 구간의 손실률과 원금 복구 수익률, 필요 배수를 한눈에 비교합니다.</p>
+                </div>
+                <span class="text-xs font-medium text-slate-400 bg-slate-100 px-3 py-1.5 rounded-full self-start sm:self-auto">
+                    총 20개 구간 데이터
+                </span>
+            </div>
+
+            <!-- 반응형 테이블 래퍼 -->
+            <div class="overflow-x-auto rounded-2xl border border-slate-200">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-900 text-white text-xs sm:text-sm">
+                            <th class="py-3.5 px-4 font-bold">손실률 (%)</th>
+                            <th class="py-3.5 px-4 font-bold">원금 복구 필요 수익률 (%)</th>
+                            <th class="py-3.5 px-4 font-bold hidden sm:table-cell">필요 자산 배수</th>
+                            <th class="py-3.5 px-4 font-bold">위험도 시각화</th>
+                            <th class="py-3.5 px-4 font-bold text-right">구간 등급</th>
+                        </tr>
+                    </thead>
+                    <tbody id="dataTableBody" class="divide-y divide-slate-100 text-xs sm:text-sm">
+                        <!-- JavaScript로 데이터 행 자동 생성 -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- 8. 실전 투자자를 위한 3대 방어 원칙 (Action Plan) -->
+        <!-- ========================================== -->
+        <section class="rounded-3xl bg-gradient-to-br from-indigo-950 via-slate-900 to-slate-900 text-white p-6 sm:p-8 lg:p-10 shadow-xl border border-indigo-900/50">
+            <div class="max-w-3xl space-y-2 mb-6">
+                <span class="text-xs font-bold uppercase tracking-widest text-amber-400">ACTIONABLE STRATEGY</span>
+                <h2 class="text-2xl sm:text-3xl font-black">손익 비대칭성을 이기는 3가지 실전 원칙</h2>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <div class="bg-white/5 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-2">
+                    <div class="text-amber-400 font-black text-lg">01. 손절의 마지노선 설정</div>
+                    <p class="text-sm text-slate-300 leading-relaxed">
+                        개별 종목 투자 시 <strong>-10% ~ -20%</strong> 구간에서 기계적 손절 또는 비중 축소 원칙을 지키세요. 작은 상처는 쉽게 아물지만, -50%는 계좌에 치명타를 남깁니다.
+                    </p>
+                </div>
+                <div class="bg-white/5 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-2">
+                    <div class="text-emerald-400 font-black text-lg">02. 분산 투자로 MDD 통제</div>
+                    <p class="text-sm text-slate-300 leading-relaxed">
+                        한 종목에 몰빵(집중 투자)하면 -70%의 위험에 노출됩니다. 상관관계가 낮은 자산(주식·채권·현금·금)으로 배분해 <strong>계좌 전체의 최대 낙폭(MDD)을 20% 이내로 방어</strong>하세요.
+                    </p>
+                </div>
+                <div class="bg-white/5 backdrop-blur-sm border border-white/10 rounded-2xl p-5 space-y-2">
+                    <div class="text-sky-400 font-black text-lg">03. 레버리지 및 추격매수 경계</div>
+                    <p class="text-sm text-slate-300 leading-relaxed">
+                        신용·미수·3배 레버리지 ETF는 손익 비대칭성을 3배 이상 증폭시킵니다. 하락장에서 복구 불가능한 늪에 빠지지 않으려면 <strong>버틸 수 있는 현금 비중과 분할 매수</strong>가 필수입니다.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- 푸터 -->
+        <footer class="text-center text-xs sm:text-sm text-slate-400 pt-2 pb-6">
+            <p class="font-medium text-slate-500">“투자의 승부는 상승장에서 얼마나 많이 버느냐가 아니라, 하락장에서 얼마나 적게 잃느냐로 결정된다.”</p>
+            <p class="mt-1">Data Visualization Infographic · Asymmetry of Gains and Losses</p>
+        </footer>
+
+    </div>
+
+    <!-- ========================================== -->
+    <!-- JavaScript: 차트, 시뮬레이터, 테이블 로직    -->
+    <!-- ========================================== -->
+    <script>
+        // 1. 사용자가 첨부한 원본 손익 비대칭성 데이터
+        const asymmetryData = [
+            { loss: 1, gain: 1 },
+            { loss: 5, gain: 5 },
+            { loss: 10, gain: 11 },
+            { loss: 15, gain: 18 },
+            { loss: 20, gain: 25 },
+            { loss: 25, gain: 33 },
+            { loss: 30, gain: 43 },
+            { loss: 35, gain: 54 },
+            { loss: 40, gain: 67 },
+            { loss: 45, gain: 82 },
+            { loss: 50, gain: 100 },
+            { loss: 55, gain: 122 },
+            { loss: 60, gain: 150 },
+            { loss: 65, gain: 186 },
+            { loss: 70, gain: 233 },
+            { loss: 75, gain: 300 },
+            { loss: 80, gain: 400 },
+            { loss: 85, gain: 567 },
+            { loss: 90, gain: 900 },
+            { loss: 95, gain: 1900 }
+        ];
+
+        // 2. 손실률에 따른 위험 등급 메타 정보 반환 함수
+        function getRiskInfo(loss) {
+            if (loss <= 15) {
+                return {
+                    label: '관리 가능',
+                    badgeClass: 'bg-emerald-100 text-emerald-800',
+                    darkBadgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                    barColor: 'bg-emerald-500'
+                };
+            } else if (loss <= 35) {
+                return {
+                    label: '주의 경보',
+                    badgeClass: 'bg-amber-100 text-amber-800',
+                    darkBadgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                    barColor: 'bg-amber-500'
+                };
+            } else if (loss <= 65) {
+                return {
+                    label: '고위험',
+                    badgeClass: 'bg-orange-100 text-orange-800',
+                    darkBadgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+                    barColor: 'bg-orange-500'
+                };
+            } else {
+                return {
+                    label: '회복 불능',
+                    badgeClass: 'bg-rose-100 text-rose-900',
+                    darkBadgeClass: 'bg-rose-500/25 text-rose-300 border-rose-500/50',
+                    barColor: 'bg-rose-600'
+                };
+            }
+        }
+
+        // 3. 한국 원화(만 원 단위) 포맷팅 함수
+        function formatKoreanMoney(manwon) {
+            if (manwon >= 10000) {
+                const eok = Math.floor(manwon / 10000);
+                const rest = Math.round(manwon % 10000);
+                return rest > 0 ? `${eok}억 ${rest.toLocaleString()}만 원` : `${eok}억 원`;
+            }
+            return `${Math.round(manwon).toLocaleString()}만 원`;
+        }
+
+        // 4. 데이터 테이블 렌더링
+        function renderTable() {
+            const tbody = document.getElementById('dataTableBody');
+            if (!tbody) return;
+
+            tbody.innerHTML = asymmetryData.map(row => {
+                const risk = getRiskInfo(row.loss);
+                const multiplier = (100 / (100 - row.loss)).toFixed(2);
+                // 막대 길이는 시각적 비교를 위해 로그 스케일 비례 적용 (1900%가 너무 커서 초반 구간이 안 보이는 현상 방지)
+                const barWidth = Math.min(100, Math.max(4, (Math.log10(row.gain + 1) / Math.log10(1901)) * 100));
+                const isHighlight = row.loss === 50 || row.loss === 90 || row.loss === 95;
+
+                return `
+                    <tr class="${isHighlight ? 'bg-rose-50/50 font-semibold' : 'hover:bg-slate-50'} transition-colors">
+                        <td class="py-3 px-4 font-bold text-slate-900">-${row.loss}%</td>
+                        <td class="py-3 px-4 font-black ${row.loss >= 50 ? 'text-rose-600' : 'text-slate-800'}">+${row.gain.toLocaleString()}%</td>
+                        <td class="py-3 px-4 text-slate-600 hidden sm:table-cell">${multiplier}배</td>
+                        <td class="py-3 px-4 w-32 sm:w-48">
+                            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                                <div class="h-full ${risk.barColor} rounded-full" style="width: ${barWidth.toFixed(1)}%"></div>
+                            </div>
+                        </td>
+                        <td class="py-3 px-4 text-right">
+                            <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold ${risk.badgeClass}">
+                                ${risk.label}
+                            </span>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // 5. Chart.js 메인 그래프 초기화 및 토글 로직
+        let mainChart = null;
+
+        function initChart(focusMode = false) {
+            try {
+                const ctx = document.getElementById('asymmetryChart');
+                if (!ctx) return;
+
+                // 포커스 모드(1~60%) vs 전체 모드(1~95%) 데이터 필터링
+                const filteredData = focusMode
+                    ? asymmetryData.filter(d => d.loss <= 60)
+                    : asymmetryData;
+
+                const labels = filteredData.map(d => `-${d.loss}%`);
+                const requiredGains = filteredData.map(d => d.gain);
+                const symmetricBaseline = filteredData.map(d => d.loss); // 1:1 대칭선
+
+                if (mainChart) {
+                    mainChart.destroy();
+                }
+
+                // 그라데이션 채우기 생성
+                const canvasCtx = ctx.getContext('2d');
+                const gradient = canvasCtx.createLinearGradient(0, 0, 0, 380);
+                gradient.addColorStop(0, 'rgba(225, 29, 72, 0.35)');
+                gradient.addColorStop(1, 'rgba(225, 29, 72, 0.02)');
+
+                mainChart = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: labels,
+                        datasets: [
+                            {
+                                label: '원금 복구 필요 수익률 (%)',
+                                data: requiredGains,
+                                borderColor: '#e11d48',
+                                backgroundColor: gradient,
+                                borderWidth: 3.5,
+                                pointBackgroundColor: '#ffffff',
+                                pointBorderColor: '#e11d48',
+                                pointBorderWidth: 2.5,
+                                pointRadius: 4.5,
+                                pointHoverRadius: 7,
+                                fill: true,
+                                tension: 0.35
+                            },
+                            {
+                                label: '1:1 대칭 기준선 (%)',
+                                data: symmetricBaseline,
+                                borderColor: '#94a3b8',
+                                borderWidth: 2,
+                                borderDash: [6, 6],
+                                pointRadius: 0,
+                                fill: false,
+                                tension: 0
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: {
+                            mode: 'index',
+                            intersect: false
+                        },
+                        plugins: {
+                            legend: {
+                                display: false
+                            },
+                            tooltip: {
+                                backgroundColor: '#0f172a',
+                                titleColor: '#f8fafc',
+                                bodyColor: '#e2e8f0',
+                                padding: 12,
+                                cornerRadius: 12,
+                                displayColors: true,
+                                callbacks: {
+                                    title: (items) => `손실률 ${items[0].label} 발생 시`,
+                                    label: (context) => {
+                                        const val = context.parsed.y;
+                                        if (context.datasetIndex === 0) {
+                                            return ` 복구 필요 수익률: +${val.toLocaleString()}%`;
+                                        }
+                                        return ` 단순 대칭 기준: +${val}%`;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                grid: { display: false },
+                                ticks: {
+                                    color: '#64748b',
+                                    font: { weight: '600', size: 11 }
+                                },
+                                title: {
+                                    display: true,
+                                    text: '현재 손실률 (%)',
+                                    color: '#475569',
+                                    font: { weight: '700', size: 12 }
+                                }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: '#f1f5f9' },
+                                ticks: {
+                                    color: '#64748b',
+                                    font: { weight: '600', size: 11 },
+                                    callback: (value) => `+${value.toLocaleString()}%`
+                                },
+                                title: {
+                                    display: true,
+                                    text: '필요 수익률 (%)',
+                                    color: '#475569',
+                                    font: { weight: '700', size: 12 }
+                                }
+                            }
+                        }
+                    }
+                });
+            } catch (error) {
+                console.error('차트 렌더링 중 오류 발생:', error);
+            }
+        }
+
+        // 6. 인터랙티브 시뮬레이터 업데이트 로직
+        function updateSimulator() {
+            const slider = document.getElementById('lossSlider');
+            const capitalSelect = document.getElementById('capitalSelect');
+            if (!slider || !capitalSelect) return;
+
+            const loss = parseInt(slider.value, 10);
+            const initialCapital = parseInt(capitalSelect.value, 10); // 만 원 단위
+
+            // 수학 공식 계산
+            const remainingRatio = (100 - loss) / 100;
+            const remainingMoney = initialCapital * remainingRatio;
+            const lostMoney = initialCapital - remainingMoney;
+            const multiplier = 1 / remainingRatio;
+            const requiredGainExact = (multiplier - 1) * 100;
+            const requiredGainRounded = Math.round(requiredGainExact);
+
+            // 연복리 수익률(10%, 20%) 가정 시 원금 복구 소요 기간 계산: (1 + r)^t = multiplier => t = ln(multiplier) / ln(1 + r)
+            const years10 = Math.log(multiplier) / Math.log(1.10);
+            const years20 = Math.log(multiplier) / Math.log(1.20);
+
+            // 위험 구간 뱃지 업데이트
+            const risk = getRiskInfo(loss);
+            const zoneBadge = document.getElementById('simZoneBadge');
+            zoneBadge.textContent = risk.label;
+            zoneBadge.className = `px-2.5 py-0.5 rounded-full text-xs font-bold border ${risk.darkBadgeClass}`;
+
+            // 텍스트 UI 갱신
+            document.getElementById('simLossDisplay').textContent = `-${loss}%`;
+            document.getElementById('simRemaining').textContent = formatKoreanMoney(remainingMoney);
+            document.getElementById('simLostAmount').textContent = `(-${formatKoreanMoney(lostMoney)} 손실)`;
+            document.getElementById('simRequiredGain').textContent = `+${requiredGainRounded.toLocaleString()}%`;
+            document.getElementById('simMultiplier').textContent = `남은 돈의 ${multiplier.toFixed(2)}배`;
+            document.getElementById('simYears10').textContent = `${years10.toFixed(1)}년`;
+            document.getElementById('simYears20').textContent = `${years20.toFixed(1)}년`;
+
+            // 시각적 게이지 바 갱신
+            document.getElementById('simBarRemaining').style.width = `${100 - loss}%`;
+            document.getElementById('simBarLost').style.width = `${loss}%`;
+
+            // 빠른 선택 버튼 활성화 표시 업데이트
+            document.querySelectorAll('.quick-loss-btn').forEach(btn => {
+                const btnVal = parseInt(btn.dataset.loss, 10);
+                if (btnVal === loss) {
+                    btn.classList.remove('bg-slate-700', 'hover:bg-slate-600');
+                    btn.classList.add('bg-rose-600', 'text-white', 'font-bold');
+                } else {
+                    btn.classList.remove('bg-rose-600', 'text-white', 'font-bold');
+                    btn.classList.add('bg-slate-700', 'hover:bg-slate-600');
+                }
+            });
+        }
+
+        // 7. 이벤트 리스너 등록 및 초기화
+        window.addEventListener('DOMContentLoaded', () => {
+            renderTable();
+            initChart(false);
+            updateSimulator();
+
+            // 슬라이더 & 원금 선택 이벤트
+            document.getElementById('lossSlider').addEventListener('input', updateSimulator);
+            document.getElementById('capitalSelect').addEventListener('change', updateSimulator);
+
+            // 빠른 손실률 선택 버튼 이벤트
+            document.querySelectorAll('.quick-loss-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.getElementById('lossSlider').value = btn.dataset.loss;
+                    updateSimulator();
+                });
+            });
+
+            // 차트 구간 전환 버튼 이벤트
+            const btnLinear = document.getElementById('btnLinear');
+            const btnFocus = document.getElementById('btnFocus');
+
+            btnLinear.addEventListener('click', () => {
+                btnLinear.className = 'px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-slate-900 shadow-sm transition-all';
+                btnFocus.className = 'px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition-all';
+                initChart(false);
+            });
+
+            btnFocus.addEventListener('click', () => {
+                btnFocus.className = 'px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-slate-900 shadow-sm transition-all';
+                btnLinear.className = 'px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition-all';
+                initChart(true);
+            });
+        });
+    </script>
+</body>
+</html>

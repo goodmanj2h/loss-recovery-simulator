@@ -1,0 +1,1914 @@
+/**
+ * 손실복구 시뮬레이터 v2.0 핵심 스크립트
+ * - 양방향 원금/손실률/손실금액/평가금액 계산 엔진
+ * - 거래비용(수수료·세금) 반영 실질 복구 수익률 계산
+ * - 5개 실전 전략 실험실 (평단가, 물타기, 복구 로드맵, 손절 vs 존버, 암호화 시나리오 보드)
+ * - Apple CryptoKit AES-256-GCM 네이티브 저장소 브리지 (Base64 UTF-8 안전 통신)
+ */
+
+(function () {
+    'use strict';
+
+    // =========================================================================
+    // 1. 전역 상태(State) 관리
+    // =========================================================================
+    const state = {
+        currency: 'KRW',          // 'KRW' 또는 'USD'
+        capitalMode: 'direct',    // 'direct' (원금 직접) 또는 'shares' (평단가 × 수량)
+        unitPrice: 0,             // 매수 평단가 (초기 빈 상태)
+        shareCount: 0,            // 보유 주식 수 (초기 빈 상태)
+        capital: 0,               // 초기 투자 원금 (초기 빈 상태)
+        lossPct: 0,               // 손실률 (%) 0 ~ 99.9
+        feeEnabled: false,        // 매도 수수료·세금 반영 여부
+        feePct: 0.20,             // 매도 비용률 (%)
+        mainTab: 'simulator',     // 'simulator' | 'lab' | 'guide'
+        labSubTab: 'avg',         // 'avg' | 'dca' | 'roadmap' | 'compare' | 'scenarios'
+        dcaMode: 'amount',        // 'amount' | 'shares'
+        roadmapPeriod: 'year',    // 'year' | 'month'
+        scenarios: []             // 저장된 시나리오 목록
+    };
+
+    // Chart.js 인스턴스 보관 (업데이트 시 재사용 또는 재생성)
+    const charts = {
+        simBar: null,
+        simCurve: null,
+        dca: null,
+        roadmap: null,
+        compare: null
+    };
+
+    // =========================================================================
+    // 2. 유틸리티 & 포맷팅 함수 (원화/달러, 한글 단위, XSS 방지)
+    // =========================================================================
+
+    /** 숫자를 안전하게 파싱합니다 (콤마 제거, 잘못된 입력은 fallback 반환). */
+    function parseCleanNumber(raw, fallback = 0) {
+        if (typeof raw === 'number') {
+            return Number.isFinite(raw) ? raw : fallback;
+        }
+        const cleaned = String(raw ?? '').replace(/[^0-9.\-]/g, '');
+        const parsed = parseFloat(cleaned);
+        return Number.isFinite(parsed) ? parsed : fallback;
+    }
+
+    /** 0 ~ max 범위로 숫자를 안전하게 제한합니다. */
+    function clamp(val, min, max) {
+        return Math.min(max, Math.max(min, val));
+    }
+
+    /** HTML 특수문자를 이스케이프하여 화면 표시 시 안전성을 보장합니다. */
+    function escapeHTML(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    /** UTF-8 문자열을 Base64로 인코딩합니다 (한글 안전). */
+    function encodeBase64Utf8(text) {
+        const bytes = new TextEncoder().encode(text);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i++) {
+            binary += String.fromCharCode(bytes[i]);
+        }
+        return btoa(binary);
+    }
+
+    /** Base64 문자열을 UTF-8 문자열로 디코딩합니다 (한글 안전). */
+    function decodeBase64Utf8(base64) {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return new TextDecoder().decode(bytes);
+    }
+
+    /**
+     * 원화 금액을 읽기 쉬운 한국어 단위(조/억/만 원)로 변환합니다.
+     * 예: 125000000 -> "1억 2,500만 원"
+     */
+    function formatKoreanReadable(amount) {
+        const abs = Math.abs(amount);
+        const sign = amount < 0 ? '-' : '';
+        if (abs < 10000) {
+            return `${sign}${Math.round(abs).toLocaleString('ko-KR')}원`;
+        }
+        const totalMan = Math.round(abs / 10000);
+        const eok = Math.floor(totalMan / 10000);
+        const man = totalMan % 10000;
+        if (eok > 0 && man > 0) {
+            return `${sign}${eok.toLocaleString('ko-KR')}억 ${man.toLocaleString('ko-KR')}만 원`;
+        }
+        if (eok > 0) {
+            return `${sign}${eok.toLocaleString('ko-KR')}억 원`;
+        }
+        return `${sign}${man.toLocaleString('ko-KR')}만 원`;
+    }
+
+    /** 현재 선택된 통화(KRW / USD)에 맞춰 금액 문자열을 포맷팅합니다. */
+    function formatMoney(amount, currencyOverride) {
+        const curr = currencyOverride || state.currency;
+        if (curr === 'USD') {
+            const sign = amount < 0 ? '-' : '';
+            const abs = Math.abs(amount);
+            return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        }
+        return formatKoreanReadable(amount);
+    }
+
+    /** 입력창 내부에 표시할 숫자 문자열(콤마 포함)을 만듭니다. */
+    function formatInputAmount(amount) {
+        if (state.currency === 'USD') {
+            return Number(amount.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 });
+        }
+        return Math.round(amount).toLocaleString('ko-KR');
+    }
+
+    /** 0 이하일 때는 빈 문자열("")을 반환하여 사용자가 기존 '0'을 지우지 않고 바로 입력할 수 있게 합니다. */
+    function formatInputAmountOrEmpty(amount) {
+        return amount > 0 ? formatInputAmount(amount) : '';
+    }
+
+    /** 주식 수량 등을 천 단위 쉼표 포함 문자열로 포맷합니다 (0 이하는 빈 문자열). */
+    function formatCountOrEmpty(count, maxDecimals = 4) {
+        if (!(count > 0)) return '';
+        return Number(count).toLocaleString('ko-KR', { maximumFractionDigits: maxDecimals });
+    }
+
+    /**
+     * 입력 중인 input 요소에 커서 위치를 유지하면서 실시간으로 천 단위 쉼표(,)를 삽입합니다.
+     * - 정수부는 3자리마다 쉼표를 넣고, 소수점('.') 입력 중 상태("12.", "12.05")도 그대로 보존합니다.
+     */
+    function formatLiveCommaInput(inputEl) {
+        if (!inputEl) return;
+        const raw = String(inputEl.value ?? '');
+        const selStart = inputEl.selectionStart ?? raw.length;
+
+        // 커서 앞쪽 문자열에서 유효 문자(숫자 및 첫 소수점) 개수를 세어 둡니다.
+        let significantBeforeCursor = 0;
+        let seenDotBefore = false;
+        for (let i = 0; i < selStart; i++) {
+            const ch = raw[i];
+            if (ch >= '0' && ch <= '9') {
+                significantBeforeCursor++;
+            } else if (ch === '.' && !seenDotBefore) {
+                significantBeforeCursor++;
+                seenDotBefore = true;
+            }
+        }
+
+        // 전체 문자열에서 숫자와 첫 번째 소수점만 남깁니다.
+        let cleaned = '';
+        let hasDot = false;
+        for (let i = 0; i < raw.length; i++) {
+            const ch = raw[i];
+            if (ch >= '0' && ch <= '9') {
+                cleaned += ch;
+            } else if (ch === '.' && !hasDot) {
+                cleaned += '.';
+                hasDot = true;
+            }
+        }
+
+        if (cleaned === '') {
+            if (inputEl.value !== '') inputEl.value = '';
+            return;
+        }
+
+        const parts = cleaned.split('.');
+        let intPart = parts[0];
+        // 불필요한 앞자리 0 정리 ("007" -> "7", 단 "0"이나 "0."은 유지)
+        if (intPart.length > 1) {
+            intPart = intPart.replace(/^0+/, '') || '0';
+        }
+        const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+        const formatted = hasDot ? `${formattedInt}.${parts[1] ?? ''}` : formattedInt;
+
+        if (inputEl.value === formatted) return;
+        inputEl.value = formatted;
+
+        // 저장해 둔 유효 문자 개수에 맞춰 새 커서 위치를 정확히 복원합니다.
+        let newPos = 0;
+        let count = 0;
+        while (newPos < formatted.length && count < significantBeforeCursor) {
+            if (formatted[newPos] !== ',') {
+                count++;
+            }
+            newPos++;
+        }
+        if (typeof inputEl.setSelectionRange === 'function') {
+            inputEl.setSelectionRange(newPos, newPos);
+        }
+    }
+
+    /** 주가/단가 포맷팅 (원화는 소수 없이 또는 필요시 소수, 달러는 소수 2자리). */
+    function formatUnitPrice(price) {
+        if (state.currency === 'USD') {
+            return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        }
+        return `${Math.round(price).toLocaleString('ko-KR')}원`;
+    }
+
+    /** 개월 수를 "X년 Y개월" 형태의 읽기 쉬운 기간으로 변환합니다. */
+    function formatMonthsToKorean(months) {
+        if (!Number.isFinite(months) || months <= 0) return '도달 완료';
+        if (months >= 600) return '50년 이상';
+        const yrs = Math.floor(months / 12);
+        const mos = months % 12;
+        if (yrs > 0 && mos > 0) return `${yrs}년 ${mos}개월`;
+        if (yrs > 0) return `${yrs}년`;
+        return `${mos}개월`;
+    }
+
+    /** 손실률에 따른 4단계 위험 등급 메타 정보를 반환합니다. */
+    function getRiskInfo(lossPct) {
+        if (lossPct <= 0) {
+            return {
+                label: '손실 없음',
+                badgeDark: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                badgeLight: 'bg-emerald-100 text-emerald-800'
+            };
+        }
+        if (lossPct <= 15) {
+            return {
+                label: '관리 가능',
+                badgeDark: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                badgeLight: 'bg-emerald-100 text-emerald-800'
+            };
+        }
+        if (lossPct <= 35) {
+            return {
+                label: '주의 경보',
+                badgeDark: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                badgeLight: 'bg-amber-100 text-amber-800'
+            };
+        }
+        if (lossPct <= 65) {
+            return {
+                label: '고위험',
+                badgeDark: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+                badgeLight: 'bg-orange-100 text-orange-800'
+            };
+        }
+        return {
+            label: '회복 불능 구간',
+            badgeDark: 'bg-rose-500/25 text-rose-300 border-rose-500/50',
+            badgeLight: 'bg-rose-100 text-rose-900'
+        };
+    }
+
+    // =========================================================================
+    // 3. 핵심 수학 계산 엔진 (순수 함수 — 검증 및 재사용 용이)
+    // =========================================================================
+
+    /**
+     * 원금과 손실률(%), 거래비용(%)을 바탕으로 복구 핵심 지표를 계산합니다.
+     * - 순수 본전 배수: M = 1 / (1 - L)
+     * - 매도 거래비용 f 반영 시: 최종 수령액 V*(1+R)*(1-f) = C => 1+R = 1 / ((1-L)*(1-f))
+     */
+    function calculateCoreRecovery(capital, lossPct, feeEnabled, feePct) {
+        const safeCap = Math.max(0, capital);
+        const safeLoss = clamp(lossPct, 0, 99.9);
+        const L = safeLoss / 100;
+        const remainRatio = Math.max(0.001, 1 - L);
+        const remainingAmount = safeCap * remainRatio;
+        const lostAmount = safeCap - remainingAmount;
+
+        const f = feeEnabled ? clamp(feePct, 0, 20) / 100 : 0;
+        const multiplier = 1 / (remainRatio * (1 - f));
+        const requiredGainPct = Math.max(0, (multiplier - 1) * 100);
+        const requiredGainAmount = remainingAmount * (requiredGainPct / 100);
+
+        const years10 = multiplier > 1 ? Math.log(multiplier) / Math.log(1.10) : 0;
+        const years20 = multiplier > 1 ? Math.log(multiplier) / Math.log(1.20) : 0;
+
+        return {
+            capital: safeCap,
+            lossPct: safeLoss,
+            remainRatio,
+            remainingAmount,
+            lostAmount,
+            multiplier,
+            requiredGainPct,
+            requiredGainAmount,
+            asymmetryGap: Math.max(0, requiredGainPct - safeLoss),
+            years10,
+            years20
+        };
+    }
+
+    // =========================================================================
+    // 4. [탭 1] 메인 실전 시뮬레이터 UI 렌더링 & 양방향 입력 동기화
+    // =========================================================================
+
+    function renderQuickCapitalButtons() {
+        const container = document.getElementById('quickCapitalButtons');
+        if (!container) return;
+
+        const presets = state.currency === 'USD'
+            ? [
+                { label: '+$1,000', add: 1000 },
+                { label: '+$5,000', add: 5000 },
+                { label: '+$10,000', add: 10000 },
+                { label: '+$50,000', add: 50000 }
+            ]
+            : [
+                { label: '+100만', add: 1000000 },
+                { label: '+500만', add: 5000000 },
+                { label: '+1,000만', add: 10000000 },
+                { label: '+5,000만', add: 50000000 },
+                { label: '+1억', add: 100000000 }
+            ];
+
+        container.innerHTML = presets.map(p =>
+            `<button type="button" data-add="${p.add}"
+                class="quick-cap-btn px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 hover:text-indigo-800 text-xs font-bold text-slate-700 transition-colors">
+                ${p.label}
+            </button>`
+        ).join('');
+
+        container.querySelectorAll('.quick-cap-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const addVal = parseFloat(btn.dataset.add || '0');
+                state.capital = Math.max(0, state.capital + addVal);
+                updateSimulatorUI('quickCap');
+            });
+        });
+    }
+
+    /**
+     * 메인 시뮬레이터 화면 전체를 갱신합니다.
+     * @param {string} activeSource - 현재 사용자가 타이핑 중인 입력창 ID (커서 튐 방지용)
+     */
+    function updateSimulatorUI(activeSource = 'all') {
+        const res = calculateCoreRecovery(state.capital, state.lossPct, state.feeEnabled, state.feePct);
+
+        // 1) 입력창 값 동기화 (현재 입력 중인 창은 덮어쓰지 않음)
+        const elCap = document.getElementById('inputCapital');
+        const elLossPct = document.getElementById('inputLossPct');
+        const elSlider = document.getElementById('lossRangeSlider');
+        const elLossAmt = document.getElementById('inputLossAmount');
+        const elCurVal = document.getElementById('inputCurrentValue');
+
+        if (activeSource !== 'inputCapital' && elCap) {
+            elCap.value = formatInputAmountOrEmpty(res.capital);
+        }
+        if (activeSource !== 'inputLossPct' && elLossPct) {
+            elLossPct.value = res.lossPct > 0 ? Number(res.lossPct.toFixed(2)) : '';
+        }
+        if (activeSource !== 'lossRangeSlider' && elSlider) {
+            elSlider.value = clamp(res.lossPct, 0, 95);
+        }
+        if (activeSource !== 'inputLossAmount' && elLossAmt) {
+            elLossAmt.value = res.lostAmount > 0 ? formatInputAmount(res.lostAmount) : '';
+        }
+        if (activeSource !== 'inputCurrentValue' && elCurVal) {
+            elCurVal.value = res.capital > 0 ? formatInputAmount(res.remainingAmount) : '';
+        }
+
+        // 읽기 쉬운 금액 보조 표시
+        document.getElementById('capitalReadable').textContent = formatMoney(res.capital);
+        document.getElementById('lossAmountReadable').textContent = formatMoney(res.lostAmount);
+        document.getElementById('currentValueReadable').textContent = formatMoney(res.remainingAmount);
+
+        // 빠른 손실률 칩 하이라이트
+        document.querySelectorAll('.quick-loss-chip').forEach(chip => {
+            const val = parseFloat(chip.dataset.loss || '0');
+            if (res.lossPct > 0 && Math.abs(val - res.lossPct) < 0.05) {
+                chip.className = 'quick-loss-chip px-2.5 py-1 rounded-md bg-rose-600 border border-rose-600 text-xs font-bold text-white shadow-xs';
+            } else {
+                chip.className = 'quick-loss-chip px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:border-slate-400 text-xs font-semibold text-slate-700';
+            }
+        });
+
+        // 2) 다크 슬레이트 결과 대시보드 갱신
+        const risk = res.capital <= 0 && res.lossPct <= 0
+            ? { label: '입력 대기', badgeDark: 'bg-slate-700/80 text-slate-300 border-slate-600' }
+            : getRiskInfo(res.lossPct);
+        const riskBadge = document.getElementById('resRiskBadge');
+        riskBadge.textContent = risk.label;
+        riskBadge.className = `px-2.5 py-0.5 rounded-full text-xs font-bold border ${risk.badgeDark}`;
+
+        const feeBadge = document.getElementById('resFeeBadge');
+        if (state.feeEnabled) {
+            feeBadge.classList.remove('hidden');
+        } else {
+            feeBadge.classList.add('hidden');
+        }
+
+        document.getElementById('resRequiredPct').textContent =
+            `+${res.requiredGainPct.toLocaleString('ko-KR', { minimumFractionDigits: res.requiredGainPct >= 100 ? 1 : 2, maximumFractionDigits: 2 })}%`;
+        document.getElementById('resMultiplier').textContent = `(${res.multiplier.toFixed(2)}배 필요)`;
+        document.getElementById('resRequiredAmount').textContent = `+${formatMoney(res.requiredGainAmount)}`;
+        document.getElementById('resAsymmetryGap').textContent =
+            `비대칭 격차: +${res.asymmetryGap.toFixed(2)}%p 추가 상승 필요`;
+
+        document.getElementById('resRemaining').textContent = formatMoney(res.remainingAmount);
+        document.getElementById('resLost').textContent = `-${formatMoney(res.lostAmount)}`;
+        document.getElementById('resYears10').textContent = `${res.years10.toFixed(1)}년`;
+        document.getElementById('resYears20').textContent = `${res.years20.toFixed(1)}년`;
+
+        const remainPctText = (100 - res.lossPct).toFixed(1);
+        const lossPctText = res.lossPct.toFixed(1);
+        document.getElementById('resRemainRatioText').textContent = `${remainPctText}%`;
+        document.getElementById('resLossRatioText').textContent = `${lossPctText}%`;
+        document.getElementById('resGaugeRemain').style.width = `${100 - res.lossPct}%`;
+        document.getElementById('resGaugeLost').style.width = `${res.lossPct}%`;
+
+        document.getElementById('chartPointLabel').textContent =
+            `-${res.lossPct.toFixed(1)}% → +${res.requiredGainPct.toFixed(1)}%`;
+
+        // 3) 실시간 차트 2종 갱신
+        renderSimulatorCharts(res);
+    }
+
+    /** 메인 시뮬레이터의 막대 비교 차트 & J-Curve 내 위치 트래커를 렌더링합니다. */
+    function renderSimulatorCharts(res) {
+        if (typeof Chart === 'undefined') return;
+
+        // 차트 A: 손실률 vs 복구 필요 상승률 막대 비교
+        const barCanvas = document.getElementById('simBarChart');
+        if (barCanvas) {
+            const dataVals = [Number(res.lossPct.toFixed(2)), Number(res.requiredGainPct.toFixed(2))];
+            if (!charts.simBar) {
+                charts.simBar = new Chart(barCanvas, {
+                    type: 'bar',
+                    data: {
+                        labels: ['현재 손실률 (%)', '복구 필요 상승률 (%)'],
+                        datasets: [{
+                            data: dataVals,
+                            backgroundColor: ['#f43f5e', '#f59e0b'],
+                            borderRadius: 10,
+                            barThickness: 44
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: { duration: 150 },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: (ctx) => ` ${ctx.parsed.y.toLocaleString()}%`
+                                }
+                            }
+                        },
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: '#f1f5f9' },
+                                ticks: { callback: (v) => `${v}%`, font: { size: 10 } }
+                            },
+                            x: {
+                                grid: { display: false },
+                                ticks: { font: { size: 11, weight: '700' } }
+                            }
+                        }
+                    }
+                });
+            } else {
+                charts.simBar.data.datasets[0].data = dataVals;
+                charts.simBar.update('none');
+            }
+        }
+
+        // 차트 B: 0~95% J-Curve 곡선 위에 내 현재 손실 위치 표시
+        const curveCanvas = document.getElementById('simCurveChart');
+        if (curveCanvas) {
+            const xAxisMax = res.lossPct <= 60 ? 60 : 95;
+            const curvePoints = [];
+            for (let l = 0; l <= xAxisMax; l += 5) {
+                const g = (100 / (100 - l) - 1) * 100;
+                curvePoints.push({ x: l, y: Number(g.toFixed(1)) });
+            }
+            const userPoint = [{
+                x: Number(clamp(res.lossPct, 0, 95).toFixed(2)),
+                y: Number(res.requiredGainPct.toFixed(2))
+            }];
+
+            if (!charts.simCurve) {
+                charts.simCurve = new Chart(curveCanvas, {
+                    type: 'scatter',
+                    data: {
+                        datasets: [
+                            {
+                                label: '복구 곡선',
+                                data: curvePoints,
+                                showLine: true,
+                                borderColor: '#cbd5e1',
+                                borderWidth: 2.5,
+                                pointRadius: 0,
+                                tension: 0.35
+                            },
+                            {
+                                label: '내 현재 위치',
+                                data: userPoint,
+                                backgroundColor: '#e11d48',
+                                borderColor: '#ffffff',
+                                borderWidth: 2.5,
+                                pointRadius: 7,
+                                pointHoverRadius: 9
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: { duration: 150 },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: (ctx) => ` 손실 -${ctx.parsed.x}% → 복구 +${ctx.parsed.y}%`
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                type: 'linear',
+                                min: 0,
+                                max: xAxisMax,
+                                grid: { color: '#f1f5f9' },
+                                ticks: { callback: (v) => `-${v}%`, font: { size: 10 } }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: '#f1f5f9' },
+                                ticks: { callback: (v) => `+${v}%`, font: { size: 10 } }
+                            }
+                        }
+                    }
+                });
+            } else {
+                charts.simCurve.data.datasets[0].data = curvePoints;
+                charts.simCurve.data.datasets[1].data = userPoint;
+                charts.simCurve.options.scales.x.max = xAxisMax;
+                charts.simCurve.update('none');
+            }
+        }
+    }
+
+    // =========================================================================
+    // 5. [탭 2] 실전 전략 실험실 5대 모듈 계산 로직
+    // =========================================================================
+
+    /** [서브탭 1] 종목 평단가 복구 계산기 */
+    function updateAvgCalculator() {
+        const buyPrice = Math.max(0, parseCleanNumber(document.getElementById('avgBuyPrice').value, 0));
+        const shares = Math.max(0, parseCleanNumber(document.getElementById('avgShares').value, 0));
+        const curPrice = Math.max(0, parseCleanNumber(document.getElementById('avgCurPrice').value, 0));
+        const targetProfit = Math.max(0, parseCleanNumber(document.getElementById('avgTargetProfit').value, 0));
+
+        // 각 입력란 옆 실시간 읽기 쉬운 보조 표시
+        document.getElementById('avgBuyPriceReadable').textContent = buyPrice > 0 ? formatUnitPrice(buyPrice) : '';
+        document.getElementById('avgSharesCostReadable').textContent = (buyPrice > 0 && shares > 0)
+            ? `총 원금 ${formatMoney(buyPrice * shares)}`
+            : '';
+        const avgDiffEl = document.getElementById('avgCurPriceDiffReadable');
+        if (buyPrice > 0 && curPrice > 0) {
+            const diffPct = ((curPrice - buyPrice) / buyPrice) * 100;
+            avgDiffEl.textContent = `평단 대비 ${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%`;
+            avgDiffEl.className = `text-[11px] font-semibold ${diffPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+        } else {
+            avgDiffEl.textContent = curPrice > 0 ? formatUnitPrice(curPrice) : '';
+        }
+
+        if (buyPrice <= 0 || shares <= 0 || curPrice <= 0) {
+            document.getElementById('avgNeedGainPct').textContent = '+0.00%';
+            const elPnlPct = document.getElementById('avgCurLossPct');
+            elPnlPct.textContent = '0.00%';
+            elPnlPct.className = 'text-2xl font-black mt-1 text-slate-400';
+            document.getElementById('avgTotalCost').textContent = formatMoney(0);
+            document.getElementById('avgCurVal').textContent = formatMoney(0);
+            const elPnlAmt = document.getElementById('avgPnlAmount');
+            elPnlAmt.textContent = formatMoney(0);
+            elPnlAmt.className = 'text-sm sm:text-base font-extrabold mt-0.5 text-slate-400';
+            document.getElementById('avgBreakEvenPrice').textContent = formatUnitPrice(0);
+            document.getElementById('avgPriceDiff').textContent = '평단가·수량·현재가를 입력하면 자동 계산됩니다.';
+            document.getElementById('avgGoalTitle').textContent = `+${targetProfit}% 수익 달성 목표 주가`;
+            document.getElementById('avgGoalPrice').textContent = formatUnitPrice(0);
+            document.getElementById('avgGoalNeedPct').textContent = '목표 주가 대기 중';
+            return;
+        }
+
+        const totalCost = buyPrice * shares;
+        const curVal = curPrice * shares;
+        const pnl = curVal - totalCost;
+        const curLossPct = totalCost > 0 ? ((curVal - totalCost) / totalCost) * 100 : 0;
+        const needGainPct = curPrice > 0 && buyPrice > curPrice ? ((buyPrice - curPrice) / curPrice) * 100 : 0;
+
+        const goalPrice = buyPrice * (1 + targetProfit / 100);
+        const goalNeedPct = curPrice > 0 && goalPrice > curPrice ? ((goalPrice - curPrice) / curPrice) * 100 : 0;
+
+        document.getElementById('avgNeedGainPct').textContent = `+${needGainPct.toFixed(2)}%`;
+        const elPnlPct = document.getElementById('avgCurLossPct');
+        elPnlPct.textContent = `${curLossPct >= 0 ? '+' : ''}${curLossPct.toFixed(2)}%`;
+        elPnlPct.className = `text-2xl font-black mt-1 ${curLossPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+
+        document.getElementById('avgTotalCost').textContent = formatMoney(totalCost);
+        document.getElementById('avgCurVal').textContent = formatMoney(curVal);
+        const elPnlAmt = document.getElementById('avgPnlAmount');
+        elPnlAmt.textContent = `${pnl >= 0 ? '+' : '-'}${formatMoney(Math.abs(pnl))}`;
+        elPnlAmt.className = `text-sm sm:text-base font-extrabold mt-0.5 ${pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+
+        document.getElementById('avgBreakEvenPrice').textContent = formatUnitPrice(buyPrice);
+        document.getElementById('avgPriceDiff').textContent = buyPrice > curPrice
+            ? `현재가 대비 +${formatUnitPrice(buyPrice - curPrice)} 상승 필요`
+            : '이미 본전 이상 구간입니다!';
+
+        document.getElementById('avgGoalTitle').textContent = `+${targetProfit}% 수익 달성 목표 주가`;
+        document.getElementById('avgGoalPrice').textContent = formatUnitPrice(goalPrice);
+        document.getElementById('avgGoalNeedPct').textContent = `현재가 대비 +${goalNeedPct.toFixed(2)}% 상승 필요`;
+    }
+
+    /** [서브탭 2] 물타기(추가 매수) 시뮬레이터 */
+    function updateDcaCalculator() {
+        const oldPrice = Math.max(0, parseCleanNumber(document.getElementById('dcaOldPrice').value, 0));
+        const oldShares = Math.max(0, parseCleanNumber(document.getElementById('dcaOldShares').value, 0));
+        const curPrice = Math.max(0, parseCleanNumber(document.getElementById('dcaCurPrice').value, 0));
+        const rawAddAmount = Math.max(0, parseCleanNumber(document.getElementById('dcaAddAmount').value, 0));
+        const rawAddShares = Math.max(0, parseCleanNumber(document.getElementById('dcaAddShares').value, 0));
+
+        // 1) 추가 투입 금액 & 추가 매수 수량 실시간 읽기 쉬운 표시 및 상호 비용 연동
+        document.getElementById('dcaAddAmountReadable').textContent = formatMoney(rawAddAmount);
+        const sharesBasedCost = curPrice > 0 ? rawAddShares * curPrice : 0;
+        document.getElementById('dcaAddSharesCostReadable').textContent = `비용 ${formatMoney(sharesBasedCost)}`;
+
+        const amountPreviewEl = document.getElementById('dcaAmountPreview');
+        if (curPrice > 0 && rawAddAmount > 0) {
+            const estAddShares = rawAddAmount / curPrice;
+            const estTotalShares = oldShares + estAddShares;
+            amountPreviewEl.innerHTML =
+                `현재가 <strong>${formatUnitPrice(curPrice)}</strong> 기준 약 <strong>${estAddShares.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}주</strong> 추가 매수` +
+                (oldShares > 0 ? ` → 총 <strong>${estTotalShares.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}주</strong> 보유` : '');
+        } else {
+            amountPreviewEl.textContent = curPrice > 0
+                ? '추가 투입 금액을 입력하면 매수 가능한 주식 수가 자동 계산됩니다.'
+                : '현재 주가와 추가 투입 금액을 입력하면 예상 매수 수량이 표시됩니다.';
+        }
+
+        const sharesCostPreviewEl = document.getElementById('dcaSharesCostPreview');
+        if (curPrice > 0 && rawAddShares > 0) {
+            const exactCostText = formatInputAmount(sharesBasedCost) + (state.currency === 'USD' ? ' USD' : '원');
+            const totalSharesAfter = oldShares + rawAddShares;
+            sharesCostPreviewEl.innerHTML =
+                `추가 매수 비용: <strong>${exactCostText}</strong> (<strong>${formatMoney(sharesBasedCost)}</strong>) · ${formatUnitPrice(curPrice)} × ${rawAddShares.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}주` +
+                (oldShares > 0 ? ` → 총 ${totalSharesAfter.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}주` : '');
+        } else {
+            sharesCostPreviewEl.textContent = curPrice > 0
+                ? '추가 매수 수량을 입력하면 필요한 투자 비용이 자동 계산됩니다.'
+                : '현재 주가와 추가 매수 수량을 입력하면 필요 비용이 표시됩니다.';
+        }
+
+        // 2) 기존 보유 정보 요약 바 갱신
+        const holdSummaryEl = document.getElementById('dcaHoldSummaryText');
+        if (oldPrice > 0 && oldShares > 0) {
+            const holdCost = oldPrice * oldShares;
+            if (curPrice > 0) {
+                const holdVal = curPrice * oldShares;
+                const holdPnlPct = ((holdVal - holdCost) / holdCost) * 100;
+                holdSummaryEl.innerHTML =
+                    `기존 보유 원금 <strong>${formatMoney(holdCost)}</strong> · 현재 평가 <strong>${formatMoney(holdVal)}</strong> (<strong class="${holdPnlPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${holdPnlPct >= 0 ? '+' : ''}${holdPnlPct.toFixed(1)}%</strong>)`;
+            } else {
+                holdSummaryEl.innerHTML = `기존 보유 원금 <strong>${formatMoney(holdCost)}</strong> (${oldShares.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}주)`;
+            }
+        } else {
+            holdSummaryEl.textContent = '기존 평단가·수량·현재가를 입력하면 현재 평가 금액과 손실률이 표시됩니다.';
+        }
+
+        let beforeCost = 0, beforeLossPct = 0, beforeNeedPct = 0;
+        let afterAvg = 0, afterCost = 0, afterLossPct = 0, afterNeedPct = 0, reducedPctPoint = 0;
+        let totalShares = oldShares, addShares = 0;
+
+        if (oldPrice > 0 && oldShares > 0 && curPrice > 0) {
+            let addAmount = 0;
+            if (state.dcaMode === 'amount') {
+                addAmount = rawAddAmount;
+                addShares = addAmount / curPrice;
+            } else {
+                addShares = rawAddShares;
+                addAmount = addShares * curPrice;
+            }
+
+            beforeCost = oldPrice * oldShares;
+            const beforeVal = curPrice * oldShares;
+            beforeLossPct = beforeCost > 0 ? clamp(((beforeCost - beforeVal) / beforeCost) * 100, 0, 99.9) : 0;
+            beforeNeedPct = beforeVal > 0 && beforeCost > beforeVal ? ((beforeCost - beforeVal) / beforeVal) * 100 : 0;
+
+            totalShares = oldShares + addShares;
+            afterCost = beforeCost + addAmount;
+            afterAvg = totalShares > 0 ? afterCost / totalShares : oldPrice;
+            const afterVal = totalShares * curPrice;
+            afterLossPct = afterCost > 0 ? clamp(((afterCost - afterVal) / afterCost) * 100, 0, 99.9) : 0;
+            afterNeedPct = afterVal > 0 && afterCost > afterVal ? ((afterCost - afterVal) / afterVal) * 100 : 0;
+            reducedPctPoint = Math.max(0, beforeNeedPct - afterNeedPct);
+
+            const extraDropRisk = addValDropRisk(beforeVal, afterVal, 0.10);
+            document.getElementById('dcaRiskWarning').innerHTML =
+                `물타기로 복구 필요 상승률이 <strong>${beforeNeedPct.toFixed(1)}% → ${afterNeedPct.toFixed(1)}%</strong>로 낮아지지만, ` +
+                `총 원금이 <strong>+${formatMoney(addAmount)}</strong> 늘어납니다. 만약 여기서 주가가 10% 추가 하락하면 평가 손실이 ` +
+                `기존보다 <strong>${formatMoney(extraDropRisk)} 더 커집니다.</strong>`;
+        } else {
+            document.getElementById('dcaRiskWarning').textContent = '기존 보유 정보(평단가·수량·현재가)와 추가 매수 조건을 입력해 주세요.';
+        }
+
+        document.getElementById('dcaBeforeAvg').textContent = formatUnitPrice(oldPrice);
+        document.getElementById('dcaBeforeCost').textContent = formatMoney(beforeCost);
+        document.getElementById('dcaBeforeLoss').textContent = `-${beforeLossPct.toFixed(2)}%`;
+        document.getElementById('dcaBeforeNeed').textContent = `+${beforeNeedPct.toFixed(2)}%`;
+
+        document.getElementById('dcaAfterAvg').textContent = formatUnitPrice(afterAvg);
+        document.getElementById('dcaAfterShares').textContent = addShares > 0
+            ? `${totalShares.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}주 (+${addShares.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}주)`
+            : `${totalShares.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}주`;
+        document.getElementById('dcaAfterCost').textContent = formatMoney(afterCost);
+        document.getElementById('dcaAfterLoss').textContent = `-${afterLossPct.toFixed(2)}%`;
+        document.getElementById('dcaAfterNeed').textContent = `+${afterNeedPct.toFixed(2)}%`;
+        document.getElementById('dcaDeltaBadge').textContent = `-${reducedPctPoint.toFixed(2)}%p 단축`;
+
+        // 차트 업데이트 (보이는 상태일 때만)
+        const canvas = document.getElementById('dcaChart');
+        if (canvas && typeof Chart !== 'undefined') {
+            const vals = [Number(beforeNeedPct.toFixed(2)), Number(afterNeedPct.toFixed(2))];
+            if (!charts.dca) {
+                charts.dca = new Chart(canvas, {
+                    type: 'bar',
+                    data: {
+                        labels: ['물타기 전 필요 상승률', '물타기 후 필요 상승률'],
+                        datasets: [{
+                            data: vals,
+                            backgroundColor: ['#f43f5e', '#10b981'],
+                            borderRadius: 10,
+                            barThickness: 40
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: { duration: 150 },
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            y: { beginAtZero: true, ticks: { callback: (v) => `+${v}%`, font: { size: 10 } } },
+                            x: { grid: { display: false }, ticks: { font: { size: 11, weight: '700' } } }
+                        }
+                    }
+                });
+            } else {
+                charts.dca.data.datasets[0].data = vals;
+                charts.dca.update('none');
+            }
+        }
+    }
+
+    function addValDropRisk(beforeVal, afterVal, dropRatio) {
+        return Math.max(0, (afterVal - beforeVal) * dropRatio);
+    }
+
+    /** [서브탭 3] 복구 기간 & 월 적립식 로드맵 계산 */
+    function updateRoadmapCalculator() {
+        const initial = Math.max(0, parseCleanNumber(document.getElementById('roadInitial').value, 0));
+        const current = Math.max(0, parseCleanNumber(document.getElementById('roadCurrent').value, 0));
+        const inputRate = Math.max(0, parseCleanNumber(document.getElementById('roadRate').value, 0));
+        const monthlyAdd = Math.max(0, parseCleanNumber(document.getElementById('roadMonthlyAdd').value, 0));
+
+        document.getElementById('roadInitialReadable').textContent = initial > 0 ? formatMoney(initial) : '';
+        if (current > 0 && initial > 0) {
+            const pct = ((current - initial) / initial) * 100;
+            document.getElementById('roadCurrentReadable').textContent = `${formatMoney(current)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+        } else {
+            document.getElementById('roadCurrentReadable').textContent = current > 0 ? formatMoney(current) : '';
+        }
+        document.getElementById('roadMonthlyAddReadable').textContent = monthlyAdd > 0
+            ? `${formatMoney(monthlyAdd)} (연 ${formatMoney(monthlyAdd * 12)})`
+            : '';
+
+        if (initial <= 0 || current <= 0 || inputRate <= 0) {
+            document.getElementById('roadTimeWithAdd').textContent = '입력 대기';
+            document.getElementById('roadTimePure').textContent = '-';
+            document.getElementById('roadSavedMonths').textContent = '원금·현재금액·목표 수익률을 입력하세요';
+            document.getElementById('roadFinalPrincipal').textContent = formatMoney(0);
+            document.getElementById('roadTotalAddedText').textContent = '추가 납입 합계 포함';
+            if (charts.roadmap) {
+                charts.roadmap.data.labels = ['현재'];
+                charts.roadmap.data.datasets[0].data = [0];
+                charts.roadmap.data.datasets[1].data = [0];
+                charts.roadmap.update('none');
+            }
+            return;
+        }
+
+        // 월 복리 이자율 환산
+        const monthlyRate = state.roadmapPeriod === 'year'
+            ? Math.pow(1 + inputRate / 100, 1 / 12) - 1
+            : inputRate / 100;
+
+        // 1) 적립식 포함 시뮬레이션 (최대 600개월)
+        let balWith = current;
+        let prinWith = initial;
+        let monthsWith = 0;
+        const labels = ['현재'];
+        const balSeries = [balWith];
+        const prinSeries = [prinWith];
+
+        while (balWith < prinWith && monthsWith < 600) {
+            monthsWith += 1;
+            balWith = balWith * (1 + monthlyRate) + monthlyAdd;
+            prinWith += monthlyAdd;
+            labels.push(`${monthsWith}개월`);
+            balSeries.push(Math.round(balWith));
+            prinSeries.push(Math.round(prinWith));
+        }
+
+        // 도달 직후 2개월 정도 더 그려 교차점을 명확히 시각화
+        const extraTail = Math.min(4, 600 - monthsWith);
+        for (let i = 0; i < extraTail; i++) {
+            const m = monthsWith + i + 1;
+            balWith = balWith * (1 + monthlyRate) + monthlyAdd;
+            prinWith += monthlyAdd;
+            labels.push(`${m}개월`);
+            balSeries.push(Math.round(balWith));
+            prinSeries.push(Math.round(prinWith));
+        }
+
+        // 2) 순수 복리(추가 납입 없음) 시뮬레이션
+        let balPure = current;
+        let monthsPure = 0;
+        while (balPure < initial && monthsPure < 600) {
+            monthsPure += 1;
+            balPure = balPure * (1 + monthlyRate);
+        }
+
+        const savedMonths = Math.max(0, monthsPure - monthsWith);
+
+        document.getElementById('roadTimeWithAdd').textContent = formatMonthsToKorean(monthsWith);
+        document.getElementById('roadTimePure').textContent = formatMonthsToKorean(monthsPure);
+        document.getElementById('roadSavedMonths').textContent = monthlyAdd > 0
+            ? `적립 없을 때보다 ${formatMonthsToKorean(savedMonths)} 단축`
+            : '추가 납입금 없음 (순수 복리)';
+
+        const totalPrincipalAtRecovery = initial + monthlyAdd * monthsWith;
+        document.getElementById('roadFinalPrincipal').textContent = formatMoney(totalPrincipalAtRecovery);
+        document.getElementById('roadTotalAddedText').textContent =
+            `추가 납입 ${formatMoney(monthlyAdd * monthsWith)} 포함`;
+
+        // 차트 데이터 샘플링 (포인트가 너무 많으면 최대 40개로 간추림)
+        const step = Math.max(1, Math.floor(labels.length / 40));
+        const sampledLabels = [];
+        const sampledBal = [];
+        const sampledPrin = [];
+        for (let i = 0; i < labels.length; i += step) {
+            sampledLabels.push(labels[i]);
+            sampledBal.push(balSeries[i]);
+            sampledPrin.push(prinSeries[i]);
+        }
+        if (sampledLabels[sampledLabels.length - 1] !== labels[labels.length - 1]) {
+            sampledLabels.push(labels[labels.length - 1]);
+            sampledBal.push(balSeries[balSeries.length - 1]);
+            sampledPrin.push(prinSeries[prinSeries.length - 1]);
+        }
+
+        const canvas = document.getElementById('roadmapChart');
+        if (canvas && typeof Chart !== 'undefined') {
+            if (!charts.roadmap) {
+                charts.roadmap = new Chart(canvas, {
+                    type: 'line',
+                    data: {
+                        labels: sampledLabels,
+                        datasets: [
+                            {
+                                label: '예상 평가 자산',
+                                data: sampledBal,
+                                borderColor: '#10b981',
+                                backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                                borderWidth: 3,
+                                fill: true,
+                                pointRadius: 1.5,
+                                tension: 0.25
+                            },
+                            {
+                                label: '누적 투입 원금 (본전선)',
+                                data: sampledPrin,
+                                borderColor: '#f43f5e',
+                                borderDash: [6, 5],
+                                borderWidth: 2,
+                                fill: false,
+                                pointRadius: 0
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: { duration: 150 },
+                        interaction: { mode: 'index', intersect: false },
+                        scales: {
+                            y: {
+                                ticks: {
+                                    callback: (v) => formatMoney(v),
+                                    font: { size: 10 }
+                                },
+                                grid: { color: '#f1f5f9' }
+                            },
+                            x: { grid: { display: false }, ticks: { font: { size: 10 }, maxTicksLimit: 10 } }
+                        }
+                    }
+                });
+            } else {
+                charts.roadmap.data.labels = sampledLabels;
+                charts.roadmap.data.datasets[0].data = sampledBal;
+                charts.roadmap.data.datasets[1].data = sampledPrin;
+                charts.roadmap.update('none');
+            }
+        }
+    }
+
+    /** [서브탭 4] 손절 vs 존버(교체매매) 비교기 */
+    function updateCompareCalculator() {
+        const initial = Math.max(0, parseCleanNumber(document.getElementById('cmpInitial').value, 0));
+        const lossPct = clamp(parseCleanNumber(document.getElementById('cmpLossPct').value, 0), 0, 95);
+        const holdRate = parseCleanNumber(document.getElementById('cmpHoldRate').value, 0) / 100;
+        const switchRate = parseCleanNumber(document.getElementById('cmpSwitchRate').value, 0) / 100;
+        const switchFee = clamp(parseCleanNumber(document.getElementById('cmpSwitchFee').value, 0), 0, 20) / 100;
+        const years = Math.max(1, Math.round(parseCleanNumber(document.getElementById('cmpHorizon').value, 5)));
+
+        document.getElementById('cmpHorizonLabel').textContent = `${years}년 후 기준`;
+        document.getElementById('cmpInitialReadable').textContent = initial > 0 ? formatMoney(initial) : '';
+        document.getElementById('cmpRemainReadable').textContent = initial > 0
+            ? `남은 금액 ${formatMoney(initial * (1 - lossPct / 100))}`
+            : '';
+
+        if (initial <= 0 || lossPct <= 0) {
+            document.getElementById('cmpHoldEndVal').textContent = formatMoney(0);
+            document.getElementById('cmpHoldBreak').textContent = '원금과 손실률 입력 대기';
+            document.getElementById('cmpSwitchEndVal').textContent = formatMoney(0);
+            document.getElementById('cmpSwitchBreak').textContent = '원금과 손실률 입력 대기';
+            document.getElementById('cmpDiffVal').textContent = formatMoney(0);
+            document.getElementById('cmpWinnerText').textContent = '조건을 입력하면 비교가 시작됩니다';
+            if (charts.compare) {
+                charts.compare.data.labels = ['현재'];
+                charts.compare.data.datasets[0].data = [0];
+                charts.compare.data.datasets[1].data = [0];
+                charts.compare.data.datasets[2].data = [0];
+                charts.compare.update('none');
+            }
+            return;
+        }
+
+        const startRemain = initial * (1 - lossPct / 100);
+        const switchStart = startRemain * (1 - switchFee);
+
+        const labels = ['현재'];
+        const holdSeries = [Math.round(startRemain)];
+        const switchSeries = [Math.round(switchStart)];
+        const originSeries = [Math.round(initial)];
+
+        for (let y = 1; y <= years; y++) {
+            labels.push(`${y}년`);
+            holdSeries.push(Math.round(startRemain * Math.pow(1 + holdRate, y)));
+            switchSeries.push(Math.round(switchStart * Math.pow(1 + switchRate, y)));
+            originSeries.push(Math.round(initial));
+        }
+
+        const holdEnd = holdSeries[holdSeries.length - 1];
+        const switchEnd = switchSeries[switchSeries.length - 1];
+        const diff = switchEnd - holdEnd;
+
+        const holdBreakYears = holdRate > 0 && startRemain < initial
+            ? Math.log(initial / startRemain) / Math.log(1 + holdRate)
+            : (startRemain >= initial ? 0 : Infinity);
+        const switchBreakYears = switchRate > 0 && switchStart < initial
+            ? Math.log(initial / switchStart) / Math.log(1 + switchRate)
+            : (switchStart >= initial ? 0 : Infinity);
+
+        document.getElementById('cmpHoldEndVal').textContent = formatMoney(holdEnd);
+        document.getElementById('cmpHoldBreak').textContent = Number.isFinite(holdBreakYears)
+            ? `본전까지 ${holdBreakYears.toFixed(1)}년` : '수익률 ≤ 0% (본전 불가)';
+
+        document.getElementById('cmpSwitchEndVal').textContent = formatMoney(switchEnd);
+        document.getElementById('cmpSwitchBreak').textContent = Number.isFinite(switchBreakYears)
+            ? `본전까지 ${switchBreakYears.toFixed(1)}년` : '수익률 ≤ 0% (본전 불가)';
+
+        document.getElementById('cmpDiffVal').textContent =
+            `${diff >= 0 ? '+' : '-'}${formatMoney(Math.abs(diff))}`;
+        document.getElementById('cmpWinnerText').textContent = diff > 0
+            ? `${years}년 후 교체 매매(전략 B)가 유리`
+            : (diff < 0 ? `${years}년 후 기존 보유(전략 A)가 유리` : '두 전략 결과 동일');
+
+        const canvas = document.getElementById('compareChart');
+        if (canvas && typeof Chart !== 'undefined') {
+            if (!charts.compare) {
+                charts.compare = new Chart(canvas, {
+                    type: 'line',
+                    data: {
+                        labels,
+                        datasets: [
+                            {
+                                label: '전략 B (손절 후 교체)',
+                                data: switchSeries,
+                                borderColor: '#4f46e5',
+                                backgroundColor: 'rgba(79, 70, 229, 0.1)',
+                                borderWidth: 3,
+                                fill: true,
+                                tension: 0.2
+                            },
+                            {
+                                label: '전략 A (기존 종목 존버)',
+                                data: holdSeries,
+                                borderColor: '#64748b',
+                                borderWidth: 2.5,
+                                fill: false,
+                                tension: 0.2
+                            },
+                            {
+                                label: '원금 기준선',
+                                data: originSeries,
+                                borderColor: '#e11d48',
+                                borderDash: [5, 5],
+                                borderWidth: 1.5,
+                                pointRadius: 0,
+                                fill: false
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: { duration: 150 },
+                        interaction: { mode: 'index', intersect: false },
+                        scales: {
+                            y: {
+                                ticks: { callback: (v) => formatMoney(v), font: { size: 10 } },
+                                grid: { color: '#f1f5f9' }
+                            },
+                            x: { grid: { display: false } }
+                        }
+                    }
+                });
+            } else {
+                charts.compare.data.labels = labels;
+                charts.compare.data.datasets[0].data = switchSeries;
+                charts.compare.data.datasets[1].data = holdSeries;
+                charts.compare.data.datasets[2].data = originSeries;
+                charts.compare.update('none');
+            }
+        }
+    }
+
+    // =========================================================================
+    // 6. [서브탭 5] 시나리오 암호화 저장 보드 (macOS · Windows · Web Crypto 전 플랫폼)
+    // =========================================================================
+
+    const WEB_CIPHER_KEY = 'loss_recovery_scenarios_enc_v21';
+    const WEB_KEY_DB = 'loss_recovery_keystore_db';
+    const WEB_KEY_STORE = 'keys';
+    const WEB_KEY_ID = 'aes256_master';
+
+    /** 현재 실행 환경에서 작동 중인 보안 암호화 엔진 이름을 반환합니다. */
+    function getActiveCryptoEngineName() {
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore) {
+            return 'Apple CryptoKit (AES-256-GCM · 비영구 웹캐시)';
+        }
+        if (window.desktopScenarioStore && window.desktopScenarioStore.engineName) {
+            return window.desktopScenarioStore.engineName;
+        }
+        if (window.crypto && window.crypto.subtle && window.indexedDB) {
+            return 'Web Crypto API (AES-256-GCM · 비추출 로컬 키)';
+        }
+        return '세션 메모리 전용 (디스크에 평문 미저장)';
+    }
+
+    /** IndexedDB에서 추출 불가능한(extractable: false) AES-256-GCM 키를 가져오거나 새로 만듭니다. */
+    function getOrCreateWebCryptoKey() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(WEB_KEY_DB, 1);
+            req.onupgradeneeded = () => {
+                if (!req.result.objectStoreNames.contains(WEB_KEY_STORE)) {
+                    req.result.createObjectStore(WEB_KEY_STORE);
+                }
+            };
+            req.onerror = () => reject(req.error);
+            req.onsuccess = async () => {
+                const db = req.result;
+                try {
+                    const txRead = db.transaction(WEB_KEY_STORE, 'readonly');
+                    const getReq = txRead.objectStore(WEB_KEY_STORE).get(WEB_KEY_ID);
+                    getReq.onsuccess = async () => {
+                        if (getReq.result) {
+                            resolve(getReq.result);
+                            return;
+                        }
+                        try {
+                            const newKey = await window.crypto.subtle.generateKey(
+                                { name: 'AES-GCM', length: 256 },
+                                false, // 보안 핵심: JS에서 원본 키 바이트를 추출할 수 없도록 차단
+                                ['encrypt', 'decrypt']
+                            );
+                            const txWrite = db.transaction(WEB_KEY_STORE, 'readwrite');
+                            txWrite.objectStore(WEB_KEY_STORE).put(newKey, WEB_KEY_ID);
+                            txWrite.oncomplete = () => resolve(newKey);
+                            txWrite.onerror = () => reject(txWrite.error);
+                        } catch (err) {
+                            reject(err);
+                        }
+                    };
+                    getReq.onerror = () => reject(getReq.error);
+                } catch (err) {
+                    reject(err);
+                }
+            };
+        });
+    }
+
+    function bytesToBase64(bytes) {
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) {
+            bin += String.fromCharCode(bytes[i]);
+        }
+        return btoa(bin);
+    }
+
+    function base64ToBytes(b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+            bytes[i] = bin.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    /** 브라우저/PWA 환경에서 Web Crypto AES-256-GCM으로 시나리오 목록을 암호화 저장합니다. */
+    async function saveWebEncryptedScenarios(jsonText) {
+        if (!(window.crypto && window.crypto.subtle && window.indexedDB)) return;
+        const key = await getOrCreateWebCryptoKey();
+        const iv = window.crypto.getRandomValues(new Uint8Array(12));
+        const encoded = new TextEncoder().encode(jsonText);
+        const cipherBuf = await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+        const payload = {
+            iv: bytesToBase64(iv),
+            data: bytesToBase64(new Uint8Array(cipherBuf))
+        };
+        localStorage.setItem(WEB_CIPHER_KEY, JSON.stringify(payload));
+    }
+
+    /** 브라우저/PWA 환경에서 Web Crypto AES-256-GCM 암호문을 복호화합니다. */
+    async function loadWebEncryptedScenarios() {
+        if (!(window.crypto && window.crypto.subtle && window.indexedDB)) return [];
+        const raw = localStorage.getItem(WEB_CIPHER_KEY);
+        if (!raw) return [];
+        const payload = JSON.parse(raw);
+        const key = await getOrCreateWebCryptoKey();
+        const iv = base64ToBytes(payload.iv);
+        const cipherBytes = base64ToBytes(payload.data);
+        const plainBuf = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+        const decoded = new TextDecoder().decode(plainBuf);
+        const parsed = JSON.parse(decoded);
+        return Array.isArray(parsed) ? parsed : [];
+    }
+
+    /** 플랫폼별(macOS CryptoKit -> Windows DPAPI -> Web Crypto AES-256-GCM) 저장소에서 시나리오를 불러옵니다. */
+    async function loadScenarios() {
+        const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
+        if (macBridge) {
+            macBridge.postMessage({ action: 'load' });
+            return;
+        }
+        if (window.desktopScenarioStore) {
+            try {
+                const jsonStr = await window.desktopScenarioStore.load();
+                const parsed = JSON.parse(jsonStr);
+                state.scenarios = Array.isArray(parsed) ? parsed : [];
+            } catch (e) {
+                state.scenarios = [];
+            }
+            renderScenarioTable();
+            return;
+        }
+        try {
+            state.scenarios = await loadWebEncryptedScenarios();
+        } catch (e) {
+            state.scenarios = [];
+        }
+        renderScenarioTable();
+    }
+
+    /** 현재 state.scenarios 배열을 현재 플랫폼의 암호화 저장소에 안전하게 저장합니다. */
+    async function persistScenarios() {
+        const json = JSON.stringify(state.scenarios);
+        const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
+        if (macBridge) {
+            macBridge.postMessage({
+                action: 'save',
+                payloadBase64: encodeBase64Utf8(json)
+            });
+            return;
+        }
+        if (window.desktopScenarioStore) {
+            try {
+                await window.desktopScenarioStore.save(json);
+            } catch (e) {
+                console.error('Windows 암호화 저장 실패:', e);
+            }
+            return;
+        }
+        try {
+            await saveWebEncryptedScenarios(json);
+        } catch (e) {
+            console.error('웹 암호화 저장 실패(세션 메모리로만 유지):', e);
+        }
+    }
+
+    /** Swift에서 복호화된 시나리오 목록(Base64 JSON)을 전달받을 때 호출되는 콜백 */
+    window.__onNativeScenariosLoaded = function (base64Json) {
+        try {
+            const decoded = decodeBase64Utf8(base64Json);
+            const parsed = JSON.parse(decoded);
+            state.scenarios = Array.isArray(parsed) ? parsed : [];
+        } catch (e) {
+            state.scenarios = [];
+        }
+        renderScenarioTable();
+    };
+
+    window.__onNativeScenarioSaved = function (success) {
+        if (!success) {
+            alert('시나리오 암호화 저장 중 오류가 발생했습니다.');
+        }
+    };
+
+    function createScenarioSnapshot(name, note) {
+        const res = calculateCoreRecovery(state.capital, state.lossPct, state.feeEnabled, state.feePct);
+        return {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: (name || '').trim() || `시나리오 #${state.scenarios.length + 1}`,
+            note: (note || '').trim(),
+            currency: state.currency,
+            capital: res.capital,
+            lossPct: Number(res.lossPct.toFixed(2)),
+            feeEnabled: state.feeEnabled,
+            feePct: state.feePct,
+            remainingAmount: res.remainingAmount,
+            requiredGainPct: Number(res.requiredGainPct.toFixed(2)),
+            createdAt: new Date().toLocaleDateString('ko-KR')
+        };
+    }
+
+    function renderScenarioTable() {
+        const tbody = document.getElementById('scenarioTableBody');
+        const countEl = document.getElementById('scenarioCountText');
+        if (!tbody || !countEl) return;
+
+        countEl.textContent = `저장된 시나리오 ${state.scenarios.length}건`;
+
+        if (state.scenarios.length === 0) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="8" class="py-10 text-center text-slate-400">
+                        아직 저장된 시나리오가 없습니다. 상단에서 현재 시뮬레이터 조건을 저장해 비교해 보세요.
+                    </td>
+                </tr>`;
+            return;
+        }
+
+        tbody.innerHTML = state.scenarios.map(item => {
+            const risk = getRiskInfo(item.lossPct);
+            return `
+                <tr class="hover:bg-slate-50 transition-colors">
+                    <td class="py-3 px-4 font-bold text-slate-900">
+                        ${escapeHTML(item.name)}
+                        <div class="text-[10px] text-slate-400 font-normal">${escapeHTML(item.createdAt || '')}</div>
+                    </td>
+                    <td class="py-3 px-4 font-semibold text-slate-700">${escapeHTML(formatMoney(item.capital, item.currency))}</td>
+                    <td class="py-3 px-4 font-bold text-rose-600">-${Number(item.lossPct).toFixed(1)}%</td>
+                    <td class="py-3 px-4 font-semibold text-slate-800">${escapeHTML(formatMoney(item.remainingAmount, item.currency))}</td>
+                    <td class="py-3 px-4 font-black text-amber-600">+${Number(item.requiredGainPct).toLocaleString('ko-KR')}%</td>
+                    <td class="py-3 px-4">
+                        <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${risk.badgeLight}">
+                            ${escapeHTML(risk.label)}
+                        </span>
+                    </td>
+                    <td class="py-3 px-4 text-slate-500 max-w-[180px] truncate">${escapeHTML(item.note || '-')}</td>
+                    <td class="py-3 px-4 text-right space-x-1 no-print whitespace-nowrap">
+                        <button type="button" onclick="window.loadScenarioItem('${escapeHTML(item.id)}')"
+                            class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold">
+                            불러오기
+                        </button>
+                        <button type="button" onclick="window.deleteScenarioItem('${escapeHTML(item.id)}')"
+                            class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold">
+                            삭제
+                        </button>
+                    </td>
+                </tr>`;
+        }).join('');
+    }
+
+    // =========================================================================
+    // 7. 전역 화면 전환 & 연동 액션 (HTML onclick 및 Swift Cmd+1/2/3 호출용)
+    // =========================================================================
+
+    window.switchMainTab = function (tabName) {
+        state.mainTab = tabName;
+        const tabs = ['simulator', 'lab', 'guide'];
+
+        tabs.forEach(t => {
+            const btn = document.getElementById(`mainTab-${t}`);
+            const panel = document.getElementById(`panel-${t}`);
+            if (!btn || !panel) return;
+
+            if (t === tabName) {
+                btn.className = 'main-tab-btn inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-white text-slate-900 shadow-sm transition-all';
+                panel.classList.remove('hidden');
+            } else {
+                btn.className = 'main-tab-btn inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition-all';
+                panel.classList.add('hidden');
+            }
+        });
+
+        // 가이드 탭 최초 진입 시에만 원본 guide.html 지연 로드 (Chart.js 0px 깨짐 방지)
+        if (tabName === 'guide') {
+            const frame = document.getElementById('guideFrame');
+            if (frame && frame.dataset.loaded !== 'true') {
+                frame.src = './guide.html';
+                frame.dataset.loaded = 'true';
+            }
+        } else if (tabName === 'simulator') {
+            updateSimulatorUI('tabSwitch');
+        } else if (tabName === 'lab') {
+            window.switchLabSubTab(state.labSubTab);
+        }
+    };
+
+    window.switchLabSubTab = function (subTab) {
+        state.labSubTab = subTab;
+        const list = ['avg', 'dca', 'roadmap', 'compare', 'scenarios'];
+
+        list.forEach(s => {
+            const btn = document.getElementById(`subTab-${s}`);
+            const panel = document.getElementById(`subPanel-${s}`);
+            if (!btn || !panel) return;
+
+            if (s === subTab) {
+                btn.className = 'lab-sub-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-900 text-white shadow-sm transition-all';
+                panel.classList.remove('hidden');
+            } else {
+                btn.className = 'lab-sub-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-all';
+                panel.classList.add('hidden');
+            }
+        });
+
+        // 화면이 실제로 보이는 상태에서 차트와 수치를 갱신
+        requestAnimationFrame(() => {
+            if (subTab === 'avg') updateAvgCalculator();
+            if (subTab === 'dca') updateDcaCalculator();
+            if (subTab === 'roadmap') updateRoadmapCalculator();
+            if (subTab === 'compare') updateCompareCalculator();
+            if (subTab === 'scenarios') renderScenarioTable();
+        });
+    };
+
+    window.setCurrency = function (curr) {
+        if (state.currency === curr) return;
+        state.currency = curr;
+
+        const btnKrw = document.getElementById('currBtn-KRW');
+        const btnUsd = document.getElementById('currBtn-USD');
+        if (curr === 'USD') {
+            btnUsd.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-slate-900 text-white shadow-sm transition-all';
+            btnKrw.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all';
+            document.getElementById('capitalUnitPrefix').textContent = '$';
+            document.getElementById('capitalUnitSuffix').textContent = 'USD';
+            document.getElementById('unitPriceSuffix').textContent = 'USD';
+            document.getElementById('inputCapital').placeholder = '예: 50,000';
+            document.getElementById('inputUnitPrice').placeholder = '예: 100';
+            document.getElementById('inputLossAmount').placeholder = '예: 15,000';
+            document.getElementById('inputCurrentValue').placeholder = '예: 35,000';
+            if (state.unitPrice >= 1000) {
+                state.unitPrice = Number((state.unitPrice / 1400).toFixed(2));
+            }
+            if (state.capital >= 1000000) {
+                state.capital = Math.round(state.capital / 1400);
+            }
+        } else {
+            btnKrw.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-slate-900 text-white shadow-sm transition-all';
+            btnUsd.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all';
+            document.getElementById('capitalUnitPrefix').textContent = '₩';
+            document.getElementById('capitalUnitSuffix').textContent = '원';
+            document.getElementById('unitPriceSuffix').textContent = '원';
+            document.getElementById('inputCapital').placeholder = '예: 100,000,000';
+            document.getElementById('inputUnitPrice').placeholder = '예: 85,000';
+            document.getElementById('inputLossAmount').placeholder = '예: 30,000,000';
+            document.getElementById('inputCurrentValue').placeholder = '예: 70,000,000';
+            if (state.unitPrice > 0 && state.unitPrice < 1000) {
+                state.unitPrice = Math.round(state.unitPrice * 1400);
+            }
+            if (state.capital > 0 && state.capital < 1000000) {
+                state.capital = Math.round(state.capital * 1400);
+            }
+        }
+
+        if (state.capitalMode === 'shares') {
+            recalcCapitalFromShares('currencySwitch');
+        } else {
+            document.getElementById('inputUnitPrice').value = formatInputAmountOrEmpty(state.unitPrice);
+            updateSharesSummaryOnly();
+        }
+        renderQuickCapitalButtons();
+        updateSimulatorUI('currencySwitch');
+        updateAvgCalculator();
+        updateDcaCalculator();
+        updateRoadmapCalculator();
+        updateCompareCalculator();
+        renderScenarioTable();
+    };
+
+    /** 평단가 × 보유 주식 수 요약 문구만 갱신합니다. */
+    function updateSharesSummaryOnly() {
+        const formulaEl = document.getElementById('sharesFormulaText');
+        const totalEl = document.getElementById('sharesComputedTotal');
+        if (!formulaEl || !totalEl) return;
+        const total = Math.max(0, state.unitPrice * state.shareCount);
+        if (state.unitPrice <= 0 || state.shareCount <= 0) {
+            formulaEl.textContent = '평단가와 보유 주식 수를 입력하세요';
+            totalEl.textContent = formatMoney(total);
+            return;
+        }
+        const shareText = Number(state.shareCount).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
+        formulaEl.textContent = `${formatUnitPrice(state.unitPrice)} × ${shareText}주`;
+        totalEl.textContent = formatMoney(total);
+    }
+
+    /** 매수 평단가와 보유 주식 수로 초기 투자 원금을 재계산해 시뮬레이터 전체에 반영합니다. */
+    function recalcCapitalFromShares(activeSource = 'sharesCalc') {
+        state.capital = Math.max(0, state.unitPrice * state.shareCount);
+        const elUnit = document.getElementById('inputUnitPrice');
+        const elShares = document.getElementById('inputShareCount');
+        if (activeSource !== 'inputUnitPrice' && elUnit) {
+            elUnit.value = formatInputAmountOrEmpty(state.unitPrice);
+        }
+        if (activeSource !== 'inputShareCount' && elShares) {
+            elShares.value = formatCountOrEmpty(state.shareCount);
+        }
+        updateSharesSummaryOnly();
+        updateSimulatorUI(activeSource);
+    }
+
+    /** STEP 1 원금 입력 모드 전환 ('direct' | 'shares') */
+    window.setCapitalMode = function (mode) {
+        state.capitalMode = mode;
+        const btnDirect = document.getElementById('capModeDirectBtn');
+        const btnShares = document.getElementById('capModeSharesBtn');
+        const boxDirect = document.getElementById('capitalDirectBox');
+        const boxShares = document.getElementById('capitalSharesBox');
+
+        if (mode === 'shares') {
+            btnShares.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all';
+            btnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all';
+            boxShares.classList.remove('hidden');
+            boxDirect.classList.add('hidden');
+            recalcCapitalFromShares('modeSwitch');
+        } else {
+            btnDirect.className = 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-white text-slate-900 shadow-xs transition-all';
+            btnShares.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-all';
+            boxDirect.classList.remove('hidden');
+            boxShares.classList.add('hidden');
+            updateSimulatorUI('modeSwitch');
+        }
+    };
+
+    /** 메인 시뮬레이터에서 전략 실험실 각 탭으로 조건을 싣고 점프 */
+    window.jumpToLab = function (subTab) {
+        if (subTab === 'dca') window.syncDcaFromMain();
+        if (subTab === 'roadmap') window.syncRoadmapFromMain();
+        if (subTab === 'compare') window.syncCompareFromMain();
+        window.switchMainTab('lab');
+        window.switchLabSubTab(subTab);
+    };
+
+    window.syncDcaFromMain = function () {
+        const res = calculateCoreRecovery(state.capital, state.lossPct, false, 0);
+        // 평단가×수량 입력 또는 종목 평단가 탭에서 반영된 실제 단가·수량이 원금과 일치하면 그대로 불러옵니다.
+        const hasMatchingUnitPrice = state.unitPrice > 0 && state.shareCount > 0 &&
+            Math.abs(state.unitPrice * state.shareCount - res.capital) <= Math.max(1, res.capital * 0.001);
+
+        if (hasMatchingUnitPrice) {
+            document.getElementById('dcaOldPrice').value = formatInputAmountOrEmpty(state.unitPrice);
+            document.getElementById('dcaOldShares').value = formatCountOrEmpty(state.shareCount);
+            const estCurPrice = state.currency === 'USD'
+                ? Number((state.unitPrice * (1 - res.lossPct / 100)).toFixed(2))
+                : Math.max(1, Math.round(state.unitPrice * (1 - res.lossPct / 100)));
+            document.getElementById('dcaCurPrice').value = formatInputAmountOrEmpty(estCurPrice);
+        } else if (res.capital > 0) {
+            document.getElementById('dcaOldPrice').value = formatInputAmount(10000);
+            document.getElementById('dcaOldShares').value = formatCountOrEmpty(Math.max(1, Math.round(res.capital / 10000)));
+            document.getElementById('dcaCurPrice').value = formatInputAmount(Math.max(1, Math.round(10000 * (1 - res.lossPct / 100))));
+        } else {
+            document.getElementById('dcaOldPrice').value = '';
+            document.getElementById('dcaOldShares').value = '';
+            document.getElementById('dcaCurPrice').value = '';
+        }
+
+        // 사용자가 곧바로 원하는 추가 투자금이나 추가 매입 수량을 입력할 수 있도록 추가 매수 칸은 비워둡니다.
+        document.getElementById('dcaAddAmount').value = '';
+        document.getElementById('dcaAddShares').value = '';
+        updateDcaCalculator();
+    };
+
+    window.syncRoadmapFromMain = function () {
+        const res = calculateCoreRecovery(state.capital, state.lossPct, false, 0);
+        document.getElementById('roadInitial').value = formatInputAmountOrEmpty(res.capital);
+        document.getElementById('roadCurrent').value = res.capital > 0 ? formatInputAmountOrEmpty(Math.max(1, Math.round(res.remainingAmount))) : '';
+        updateRoadmapCalculator();
+    };
+
+    window.syncCompareFromMain = function () {
+        document.getElementById('cmpInitial').value = formatInputAmountOrEmpty(state.capital);
+        document.getElementById('cmpLossPct').value = state.lossPct > 0 ? Number(state.lossPct.toFixed(1)) : '';
+        updateCompareCalculator();
+    };
+
+    window.applyAvgToSimulator = function () {
+        const buyPrice = Math.max(0, parseCleanNumber(document.getElementById('avgBuyPrice').value, 0));
+        const shares = Math.max(0, parseCleanNumber(document.getElementById('avgShares').value, 0));
+        const curPrice = Math.max(0, parseCleanNumber(document.getElementById('avgCurPrice').value, 0));
+        const totalCost = buyPrice * shares;
+        const curVal = curPrice * shares;
+        if (totalCost > 0) {
+            state.capital = totalCost;
+            state.unitPrice = buyPrice;
+            state.shareCount = shares;
+            state.lossPct = curVal < totalCost ? clamp(((totalCost - curVal) / totalCost) * 100, 0, 99.9) : 0;
+            const elUnit = document.getElementById('inputUnitPrice');
+            const elShares = document.getElementById('inputShareCount');
+            if (elUnit) elUnit.value = formatInputAmountOrEmpty(state.unitPrice);
+            if (elShares) elShares.value = formatCountOrEmpty(state.shareCount);
+            updateSharesSummaryOnly();
+            window.switchMainTab('simulator');
+        }
+    };
+
+    window.copyAvgToDca = function () {
+        document.getElementById('dcaOldPrice').value = document.getElementById('avgBuyPrice').value;
+        document.getElementById('dcaOldShares').value = document.getElementById('avgShares').value;
+        document.getElementById('dcaCurPrice').value = document.getElementById('avgCurPrice').value;
+        document.getElementById('dcaAddAmount').value = '';
+        document.getElementById('dcaAddShares').value = '';
+        window.switchLabSubTab('dca');
+    };
+
+    /** 전략 실험실 각 탭의 입력란을 깨끗하게 비웁니다. */
+    window.resetLabTab = function (tabName) {
+        const fieldMap = {
+            avg: ['avgBuyPrice', 'avgShares', 'avgCurPrice', 'avgTargetProfit'],
+            dca: ['dcaOldPrice', 'dcaOldShares', 'dcaCurPrice', 'dcaAddAmount', 'dcaAddShares'],
+            roadmap: ['roadInitial', 'roadCurrent', 'roadRate', 'roadMonthlyAdd'],
+            compare: ['cmpInitial', 'cmpLossPct', 'cmpHoldRate', 'cmpSwitchRate', 'cmpSwitchFee']
+        };
+        (fieldMap[tabName] || []).forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        if (tabName === 'avg') updateAvgCalculator();
+        if (tabName === 'dca') updateDcaCalculator();
+        if (tabName === 'roadmap') updateRoadmapCalculator();
+        if (tabName === 'compare') updateCompareCalculator();
+    };
+
+    window.setDcaMode = function (mode) {
+        state.dcaMode = mode;
+        const btnA = document.getElementById('dcaModeAmountBtn');
+        const btnS = document.getElementById('dcaModeSharesBtn');
+        const wrapA = document.getElementById('dcaAmountWrap');
+        const wrapS = document.getElementById('dcaSharesWrap');
+
+        if (mode === 'amount') {
+            btnA.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm';
+            btnS.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+            wrapA.classList.remove('hidden');
+            wrapS.classList.add('hidden');
+        } else {
+            btnS.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm';
+            btnA.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+            wrapS.classList.remove('hidden');
+            wrapA.classList.add('hidden');
+        }
+        updateDcaCalculator();
+    };
+
+    window.setRoadmapPeriod = function (period) {
+        state.roadmapPeriod = period;
+        const btnY = document.getElementById('roadPeriodYear');
+        const btnM = document.getElementById('roadPeriodMonth');
+        if (period === 'year') {
+            btnY.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm';
+            btnM.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+        } else {
+            btnM.className = 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-sm';
+            btnY.className = 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+        }
+        updateRoadmapCalculator();
+    };
+
+    // 모달 & 시나리오 관리 전역 함수
+    window.openQuickSaveModal = function () {
+        const res = calculateCoreRecovery(state.capital, state.lossPct, state.feeEnabled, state.feePct);
+        document.getElementById('modalSummaryText').textContent =
+            `원금 ${formatMoney(res.capital)} · 손실 -${res.lossPct.toFixed(1)}% · 복구 필요 상승률 +${res.requiredGainPct.toFixed(2)}%`;
+        document.getElementById('modalScenarioName').value = '';
+        document.getElementById('modalScenarioNote').value = '';
+        document.getElementById('quickSaveModal').classList.remove('hidden');
+        document.getElementById('modalScenarioName').focus();
+    };
+
+    window.closeQuickSaveModal = function () {
+        document.getElementById('quickSaveModal').classList.add('hidden');
+    };
+
+    window.confirmQuickSave = function () {
+        const name = document.getElementById('modalScenarioName').value;
+        const note = document.getElementById('modalScenarioNote').value;
+        state.scenarios.unshift(createScenarioSnapshot(name, note));
+        persistScenarios();
+        renderScenarioTable();
+        window.closeQuickSaveModal();
+        window.switchMainTab('lab');
+        window.switchLabSubTab('scenarios');
+    };
+
+    window.saveCurrentScenarioFromBoard = function () {
+        const nameEl = document.getElementById('scenarioNameInput');
+        const noteEl = document.getElementById('scenarioNoteInput');
+        state.scenarios.unshift(createScenarioSnapshot(nameEl.value, noteEl.value));
+        nameEl.value = '';
+        noteEl.value = '';
+        persistScenarios();
+        renderScenarioTable();
+    };
+
+    window.loadScenarioItem = function (id) {
+        const found = state.scenarios.find(item => item.id === id);
+        if (!found) return;
+        if (found.currency && found.currency !== state.currency) {
+            window.setCurrency(found.currency);
+        }
+        state.capital = found.capital;
+        state.lossPct = found.lossPct;
+        state.feeEnabled = Boolean(found.feeEnabled);
+        state.feePct = Number(found.feePct ?? 0.20);
+
+        document.getElementById('toggleFee').checked = state.feeEnabled;
+        document.getElementById('inputFeePct').value = state.feePct;
+        document.getElementById('feeOptionsBox').classList.toggle('hidden', !state.feeEnabled);
+
+        window.switchMainTab('simulator');
+    };
+
+    window.deleteScenarioItem = function (id) {
+        state.scenarios = state.scenarios.filter(item => item.id !== id);
+        persistScenarios();
+        renderScenarioTable();
+    };
+
+    window.openSecurityModal = function () {
+        const engineEl = document.getElementById('activeCryptoEngineText');
+        if (engineEl) {
+            engineEl.textContent = getActiveCryptoEngineName();
+        }
+        document.getElementById('securityModal').classList.remove('hidden');
+    };
+
+    window.closeSecurityModal = function () {
+        document.getElementById('securityModal').classList.add('hidden');
+    };
+
+    window.openInstallModal = function () {
+        document.getElementById('installModal').classList.remove('hidden');
+    };
+
+    window.closeInstallModal = function () {
+        document.getElementById('installModal').classList.add('hidden');
+    };
+
+    window.clearAllScenarios = async function () {
+        if (state.scenarios.length === 0) return;
+        if (!confirm('저장된 모든 시나리오 암호화 기록을 완전히 삭제할까요?')) return;
+        state.scenarios = [];
+        const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
+        if (macBridge) {
+            macBridge.postMessage({ action: 'clear' });
+        } else if (window.desktopScenarioStore) {
+            await window.desktopScenarioStore.clear();
+        } else {
+            localStorage.removeItem(WEB_CIPHER_KEY);
+        }
+        renderScenarioTable();
+    };
+
+    // =========================================================================
+    // 8. 이벤트 리스너 바인딩 & 초기화
+    // =========================================================================
+
+    /** 모든 숫자/금액 입력란 클릭·포커스 시 기존 값을 자동 전체 선택해 백스페이스 없이 바로 덮어쓸 수 있게 합니다. */
+    function enableAutoSelectOnFocus() {
+        document.querySelectorAll('input[type="text"], input[type="number"]').forEach((inputEl) => {
+            let justFocused = false;
+            inputEl.addEventListener('focus', () => {
+                justFocused = true;
+                if (typeof inputEl.select === 'function') {
+                    inputEl.select();
+                }
+            });
+            inputEl.addEventListener('mouseup', (e) => {
+                if (justFocused) {
+                    e.preventDefault();
+                    justFocused = false;
+                }
+            });
+            inputEl.addEventListener('blur', () => {
+                justFocused = false;
+            });
+        });
+    }
+
+    function bindEvents() {
+        enableAutoSelectOnFocus();
+
+        // 모든 금액·주가·수량 입력란에 실시간 천 단위 쉼표(,) 자동 포맷 연결
+        // (다른 계산 리스너보다 먼저 실행되어 입력 즉시 콤마가 표시됩니다.)
+        document.querySelectorAll('.comma-num-input').forEach((el) => {
+            el.addEventListener('input', () => {
+                formatLiveCommaInput(el);
+            });
+        });
+
+        // 원금 입력 (콤마 포함 자유 입력)
+        const elCap = document.getElementById('inputCapital');
+        elCap.addEventListener('input', () => {
+            state.capital = Math.max(0, parseCleanNumber(elCap.value, 0));
+            updateSimulatorUI('inputCapital');
+        });
+        elCap.addEventListener('blur', () => {
+            elCap.value = formatInputAmountOrEmpty(state.capital);
+        });
+
+        // 평단가 × 보유 주식 수 입력 이벤트
+        const elUnitPrice = document.getElementById('inputUnitPrice');
+        const elShareCount = document.getElementById('inputShareCount');
+
+        elUnitPrice.addEventListener('input', () => {
+            state.unitPrice = Math.max(0, parseCleanNumber(elUnitPrice.value, 0));
+            recalcCapitalFromShares('inputUnitPrice');
+        });
+        elUnitPrice.addEventListener('blur', () => {
+            elUnitPrice.value = formatInputAmountOrEmpty(state.unitPrice);
+        });
+
+        elShareCount.addEventListener('input', () => {
+            state.shareCount = Math.max(0, parseCleanNumber(elShareCount.value, 0));
+            recalcCapitalFromShares('inputShareCount');
+        });
+        elShareCount.addEventListener('blur', () => {
+            elShareCount.value = formatCountOrEmpty(state.shareCount);
+        });
+
+        // 예시 값 한 번에 채우기 버튼
+        document.getElementById('btnFillExample').addEventListener('click', () => {
+            if (state.currency === 'USD') {
+                state.unitPrice = 100;
+                state.shareCount = 500;
+                state.capital = 50000;
+            } else {
+                state.unitPrice = 100000;
+                state.shareCount = 1000;
+                state.capital = 100000000;
+            }
+            state.lossPct = 30;
+            elUnitPrice.value = formatInputAmountOrEmpty(state.unitPrice);
+            elShareCount.value = formatCountOrEmpty(state.shareCount);
+            updateSharesSummaryOnly();
+            updateSimulatorUI('fillExample');
+        });
+
+        // 원금 초기화 버튼 (깨끗하게 빈 상태로 비움)
+        document.getElementById('btnResetCapital').addEventListener('click', () => {
+            state.unitPrice = 0;
+            state.shareCount = 0;
+            state.capital = 0;
+            state.lossPct = 0;
+            elUnitPrice.value = '';
+            elShareCount.value = '';
+            updateSharesSummaryOnly();
+            updateSimulatorUI('reset');
+        });
+
+        // 손실률(%) 직접 입력
+        const elLossPct = document.getElementById('inputLossPct');
+        elLossPct.addEventListener('input', () => {
+            state.lossPct = clamp(parseCleanNumber(elLossPct.value, 0), 0, 99.9);
+            updateSimulatorUI('inputLossPct');
+        });
+
+        // 손실률 슬라이더
+        const elSlider = document.getElementById('lossRangeSlider');
+        elSlider.addEventListener('input', () => {
+            state.lossPct = clamp(parseCleanNumber(elSlider.value, 0), 0, 95);
+            updateSimulatorUI('lossRangeSlider');
+        });
+
+        // 빠른 손실률 칩
+        document.querySelectorAll('.quick-loss-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                state.lossPct = clamp(parseFloat(chip.dataset.loss || '0'), 0, 99.9);
+                updateSimulatorUI('quickChip');
+            });
+        });
+
+        // 손실 금액 직접 입력 -> 손실률 자동 역산
+        const elLossAmt = document.getElementById('inputLossAmount');
+        elLossAmt.addEventListener('input', () => {
+            const lossAmt = Math.max(0, parseCleanNumber(elLossAmt.value, 0));
+            if (state.capital > 0) {
+                state.lossPct = clamp((lossAmt / state.capital) * 100, 0, 99.9);
+            }
+            updateSimulatorUI('inputLossAmount');
+        });
+        elLossAmt.addEventListener('blur', () => {
+            updateSimulatorUI('blur');
+        });
+
+        // 남은 평가 금액 직접 입력 -> 손실률 자동 역산
+        const elCurVal = document.getElementById('inputCurrentValue');
+        elCurVal.addEventListener('input', () => {
+            const curVal = Math.max(0, parseCleanNumber(elCurVal.value, 0));
+            if (state.capital > 0) {
+                const lossAmt = Math.max(0, state.capital - curVal);
+                state.lossPct = clamp((lossAmt / state.capital) * 100, 0, 99.9);
+            }
+            updateSimulatorUI('inputCurrentValue');
+        });
+        elCurVal.addEventListener('blur', () => {
+            updateSimulatorUI('blur');
+        });
+
+        // 거래비용 토글 및 비용률 입력
+        const toggleFee = document.getElementById('toggleFee');
+        const feeBox = document.getElementById('feeOptionsBox');
+        const inputFeePct = document.getElementById('inputFeePct');
+
+        toggleFee.addEventListener('change', () => {
+            state.feeEnabled = toggleFee.checked;
+            feeBox.classList.toggle('hidden', !state.feeEnabled);
+            updateSimulatorUI('feeToggle');
+        });
+
+        inputFeePct.addEventListener('input', () => {
+            state.feePct = clamp(parseCleanNumber(inputFeePct.value, 0), 0, 20);
+            updateSimulatorUI('feeInput');
+        });
+
+        document.querySelectorAll('.fee-preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.feePct = parseFloat(btn.dataset.fee || '0.20');
+                inputFeePct.value = state.feePct;
+                updateSimulatorUI('feePreset');
+            });
+        });
+
+        // 전략 실험실 입력 리스너 바인딩
+        ['avgBuyPrice', 'avgShares', 'avgCurPrice', 'avgTargetProfit'].forEach(id => {
+            document.getElementById(id).addEventListener('input', updateAvgCalculator);
+        });
+        ['dcaOldPrice', 'dcaOldShares', 'dcaCurPrice', 'dcaAddAmount', 'dcaAddShares'].forEach(id => {
+            document.getElementById(id).addEventListener('input', updateDcaCalculator);
+        });
+        ['roadInitial', 'roadCurrent', 'roadRate', 'roadMonthlyAdd'].forEach(id => {
+            document.getElementById(id).addEventListener('input', updateRoadmapCalculator);
+        });
+        ['cmpInitial', 'cmpLossPct', 'cmpHoldRate', 'cmpSwitchRate', 'cmpSwitchFee', 'cmpHorizon'].forEach(id => {
+            document.getElementById(id).addEventListener('input', updateCompareCalculator);
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        renderQuickCapitalButtons();
+        bindEvents();
+        updateSimulatorUI('init');
+        updateAvgCalculator();
+        updateDcaCalculator();
+        updateRoadmapCalculator();
+        updateCompareCalculator();
+        loadScenarios();
+
+        // HTTPS 또는 로컬호스트 PWA 배포 환경에서만 오프라인 서비스 워커 등록
+        if ('serviceWorker' in navigator &&
+            (window.location.protocol === 'https:' ||
+             window.location.hostname === 'localhost' ||
+             window.location.hostname === '127.0.0.1')) {
+            navigator.serviceWorker.register('./service-worker.js').catch((err) => {
+                console.warn('Service Worker 등록 건너뜀:', err);
+            });
+        }
+    });
+})();
