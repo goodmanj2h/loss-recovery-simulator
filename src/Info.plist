@@ -23,10 +23,10 @@
 
     <!-- 앱 버전 정보 -->
     <key>CFBundleVersion</key>
-    <string>3.1.0</string>
+    <string>3.2.0</string>
 
     <key>CFBundleShortVersionString</key>
-    <string>3.1.0</string>
+    <string>3.2.0</string>
 
     <!-- [보안] 임의의 평문 HTTP 통신 차단 -->
     <key>NSAppTransportSecurity</key>

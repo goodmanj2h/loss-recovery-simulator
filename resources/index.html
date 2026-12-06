@@ -209,17 +209,26 @@
     <header class="no-print sticky top-0 z-30 safe-top bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-sm">
         <!-- 1층: 앱 타이틀 + 통화·프라이버시·내 종목·보안·설치·저장 유틸리티 바 -->
         <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <!-- 좌측 앱 타이틀 -->
-            <div class="flex items-center gap-2.5 min-w-0">
-                <img src="./icons/icon-192.png" alt="손실복구 시뮬레이터 아이콘"
-                    class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl shadow-md border border-slate-200/80 object-cover shrink-0">
-                <div class="min-w-0">
-                    <div class="flex items-center gap-1.5">
-                        <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                        <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.1</span>
+            <!-- 좌측 앱 타이틀 + 스마트 뒤로가기 버튼 -->
+            <div class="flex items-center justify-between gap-2 w-full sm:w-auto min-w-0">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <img src="./icons/icon-192.png" alt="손실복구 시뮬레이터 아이콘"
+                        class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl shadow-md border border-slate-200/80 object-cover shrink-0">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5">
+                            <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.2</span>
+                        </div>
+                        <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
-                    <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                 </div>
+                <button id="btnAppBack" type="button" onclick="window.goBackStep()" aria-label="이전 화면으로 돌아가기"
+                    class="hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-extrabold transition-colors shrink-0 whitespace-nowrap">
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <path d="M15 18L9 12L15 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span id="labelAppBack">이전</span>
+                </button>
             </div>
 
             <!-- 우측 유틸리티 버튼 한 줄 정렬 (모바일 가로 스와이프 지원) -->
@@ -1933,7 +1942,14 @@
         <div class="bg-white rounded-none sm:rounded-2xl max-w-5xl w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
             <!-- 모달 헤더 -->
             <div class="safe-top px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70 shrink-0">
-                <div class="flex items-center gap-2.5 min-w-0">
+                <div class="flex items-center gap-2 min-w-0">
+                    <button type="button" onclick="window.closeStocksModal()" aria-label="이전 화면으로"
+                        class="sm:hidden inline-flex items-center gap-0.5 px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-extrabold text-slate-700 shrink-0 whitespace-nowrap">
+                        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+                            <path d="M15 18L9 12L15 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span>이전</span>
+                    </button>
                     <span class="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 inline-flex items-center justify-center shrink-0">
                         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none">
                             <rect x="3" y="6" width="18" height="14" rx="3" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>
@@ -2153,7 +2169,14 @@
         <div class="bg-white rounded-none sm:rounded-2xl max-w-xl w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
             <!-- 모달 헤더 -->
             <div class="safe-top px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
-                <div class="flex items-center gap-2.5 min-w-0">
+                <div class="flex items-center gap-2 min-w-0">
+                    <button type="button" onclick="window.closeSyncModal()" aria-label="이전 화면으로"
+                        class="sm:hidden inline-flex items-center gap-0.5 px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-extrabold text-slate-700 shrink-0 whitespace-nowrap">
+                        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+                            <path d="M15 18L9 12L15 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span>이전</span>
+                    </button>
                     <span class="w-9 h-9 rounded-xl bg-sky-100 border border-sky-200 text-sky-700 inline-flex items-center justify-center shrink-0">
                         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none">
                             <path d="M7.5 18.5H17C19.2 18.5 21 16.8 21 14.7C21 12.8 19.6 11.2 17.7 10.9C17.1 7.8 14.3 5.5 11 5.5C7.4 5.5 4.5 8.4 4.5 12C4.5 12.3 4.5 12.6 4.6 12.9C3.6 13.5 3 14.6 3 15.8C3 17.3 4.3 18.5 5.9 18.5H7.5Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>

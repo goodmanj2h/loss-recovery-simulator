@@ -1773,7 +1773,119 @@
         }
     };
 
-    window.switchMainTab = function (tabName) {
+    /** 스마트폰·데스크톱 공용 전단계(뒤로가기) 히스토리 스택 & 모달 상태 관리 */
+    const navHistory = [];
+    let isRestoringHistory = false;
+    const NAV_STEP_LABELS = {
+        simulator: '손실복구',
+        profit: '목표수익',
+        guide: '가이드',
+        lab: '실험실',
+        avg: '평단가',
+        dca: '물타기',
+        roadmap: '로드맵',
+        compare: '손절비교',
+        scenarios: '시나리오'
+    };
+
+    function pushBrowserHistoryState(meta) {
+        try {
+            if (window.history && typeof window.history.pushState === 'function' && window.location.protocol !== 'file:') {
+                window.history.pushState(Object.assign({ lrsNav: true }, meta || {}), '');
+            }
+        } catch (_e) { /* ignore */ }
+    }
+
+    function getOpenModalName() {
+        const order = ['syncModal', 'stocksModal', 'quickSaveModal', 'securityModal', 'installModal'];
+        for (const id of order) {
+            const el = document.getElementById(id);
+            if (el && !el.classList.contains('hidden')) return id;
+        }
+        return null;
+    }
+
+    function closeTopOpenModal() {
+        const openId = getOpenModalName();
+        if (!openId) return false;
+        if (openId === 'syncModal' && window.closeSyncModal) window.closeSyncModal();
+        else if (openId === 'stocksModal') window.closeStocksModal();
+        else if (openId === 'quickSaveModal') window.closeQuickSaveModal();
+        else if (openId === 'securityModal') window.closeSecurityModal();
+        else if (openId === 'installModal') window.closeInstallModal();
+        return true;
+    }
+
+    function updateBackButtonUI() {
+        const btn = document.getElementById('btnAppBack');
+        const label = document.getElementById('labelAppBack');
+        if (!btn || !label) return;
+
+        const hasModal = Boolean(getOpenModalName());
+        if (hasModal) {
+            btn.classList.remove('hidden');
+            label.textContent = '닫기';
+            return;
+        }
+        if (navHistory.length === 0) {
+            btn.classList.add('hidden');
+            return;
+        }
+        const prev = navHistory[navHistory.length - 1];
+        const prevName = prev.mainTab === 'lab'
+            ? (NAV_STEP_LABELS[prev.labSubTab] || '실험실')
+            : (NAV_STEP_LABELS[prev.mainTab] || '이전');
+        label.textContent = prevName;
+        btn.classList.remove('hidden');
+    }
+
+    window.__notifyModalOpened = function (modalName) {
+        pushBrowserHistoryState({ modal: modalName });
+        updateBackButtonUI();
+    };
+
+    window.__notifyModalClosed = function () {
+        updateBackButtonUI();
+    };
+
+    /** 전단계로 돌아가기: 열린 모달 먼저 닫기 -> 직전 메인/서브 탭 복귀 */
+    window.goBackStep = function () {
+        if (closeTopOpenModal()) {
+            updateBackButtonUI();
+            return;
+        }
+        if (navHistory.length === 0) {
+            updateBackButtonUI();
+            return;
+        }
+        const prev = navHistory.pop();
+        isRestoringHistory = true;
+        try {
+            window.switchMainTab(prev.mainTab, { fromHistory: true });
+            if (prev.mainTab === 'lab' && prev.labSubTab) {
+                window.switchLabSubTab(prev.labSubTab, { fromHistory: true });
+            }
+            if (typeof window.scrollTo === 'function') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+        } finally {
+            isRestoringHistory = false;
+            updateBackButtonUI();
+        }
+    };
+
+    window.switchMainTab = function (tabName, opts = {}) {
+        const prevMain = state.mainTab;
+        const prevSub = state.labSubTab;
+        if (!opts.fromHistory && !isRestoringHistory && prevMain && prevMain !== tabName) {
+            const last = navHistory[navHistory.length - 1];
+            if (!last || last.mainTab !== prevMain || last.labSubTab !== prevSub) {
+                navHistory.push({ mainTab: prevMain, labSubTab: prevSub });
+                if (navHistory.length > 30) navHistory.shift();
+            }
+            pushBrowserHistoryState({ mainTab: tabName, labSubTab: prevSub });
+        }
+
         state.mainTab = tabName;
         const tabs = ['simulator', 'profit', 'lab', 'guide'];
 
@@ -1835,11 +1947,22 @@
         } else if (tabName === 'profit') {
             requestAnimationFrame(() => updateProfitSimulator('tabSwitch'));
         } else if (tabName === 'lab') {
-            window.switchLabSubTab(state.labSubTab);
+            window.switchLabSubTab(state.labSubTab, { fromHistory: true });
         }
+        updateBackButtonUI();
     };
 
-    window.switchLabSubTab = function (subTab) {
+    window.switchLabSubTab = function (subTab, opts = {}) {
+        const prevSub = state.labSubTab;
+        if (state.mainTab === 'lab' && !opts.fromHistory && !isRestoringHistory && prevSub && prevSub !== subTab) {
+            const last = navHistory[navHistory.length - 1];
+            if (!last || last.mainTab !== 'lab' || last.labSubTab !== prevSub) {
+                navHistory.push({ mainTab: 'lab', labSubTab: prevSub });
+                if (navHistory.length > 30) navHistory.shift();
+            }
+            pushBrowserHistoryState({ mainTab: 'lab', labSubTab: subTab });
+        }
+
         state.labSubTab = subTab;
         const list = ['avg', 'dca', 'roadmap', 'compare', 'scenarios'];
 
@@ -1865,6 +1988,7 @@
             if (subTab === 'compare') updateCompareCalculator();
             if (subTab === 'scenarios') renderScenarioTable();
         });
+        updateBackButtonUI();
     };
 
     window.setCurrency = function (curr) {
@@ -3083,10 +3207,12 @@
         syncPrivacyUI();
         renderStocksUI();
         document.getElementById('stocksModal')?.classList.remove('hidden');
+        if (window.__notifyModalOpened) window.__notifyModalOpened('stocks');
     };
 
     window.closeStocksModal = function () {
         document.getElementById('stocksModal')?.classList.add('hidden');
+        if (window.__notifyModalClosed) window.__notifyModalClosed();
     };
 
     /** 선택한 정렬 기준에 따라 종목 배열 사본을 정렬합니다. */
@@ -3880,11 +4006,13 @@
         document.getElementById('modalScenarioName').value = '';
         document.getElementById('modalScenarioNote').value = '';
         document.getElementById('quickSaveModal').classList.remove('hidden');
+        if (window.__notifyModalOpened) window.__notifyModalOpened('quickSave');
         document.getElementById('modalScenarioName').focus();
     };
 
     window.closeQuickSaveModal = function () {
         document.getElementById('quickSaveModal').classList.add('hidden');
+        if (window.__notifyModalClosed) window.__notifyModalClosed();
     };
 
     window.confirmQuickSave = function () {
@@ -3938,18 +4066,22 @@
             engineEl.textContent = getActiveCryptoEngineName();
         }
         document.getElementById('securityModal').classList.remove('hidden');
+        if (window.__notifyModalOpened) window.__notifyModalOpened('security');
     };
 
     window.closeSecurityModal = function () {
         document.getElementById('securityModal').classList.add('hidden');
+        if (window.__notifyModalClosed) window.__notifyModalClosed();
     };
 
     window.openInstallModal = function () {
         document.getElementById('installModal').classList.remove('hidden');
+        if (window.__notifyModalOpened) window.__notifyModalOpened('install');
     };
 
     window.closeInstallModal = function () {
         document.getElementById('installModal').classList.add('hidden');
+        if (window.__notifyModalClosed) window.__notifyModalClosed();
     };
 
     window.clearAllScenarios = async function () {
@@ -4671,6 +4803,76 @@
                 if (window.closeSyncModal) window.closeSyncModal();
             }
         });
+
+        // 1) 브라우저/Android 하드웨어 뒤로가기 · iPhone Safari 스와이프 백 연동
+        try {
+            if (window.history && typeof window.history.replaceState === 'function' && window.location.protocol !== 'file:') {
+                window.history.replaceState({ lrsNav: true, root: true }, '');
+            }
+        } catch (_e) { /* ignore */ }
+
+        window.addEventListener('popstate', () => {
+            if (closeTopOpenModal()) {
+                updateBackButtonUI();
+                return;
+            }
+            if (navHistory.length > 0) {
+                window.goBackStep();
+            }
+        });
+
+        // 2) 전체 모달 바깥 배경(백드롭) 터치/클릭 시 닫기
+        [
+            ['stocksModal', () => window.closeStocksModal()],
+            ['syncModal', () => window.closeSyncModal && window.closeSyncModal()],
+            ['quickSaveModal', () => window.closeQuickSaveModal()],
+            ['securityModal', () => window.closeSecurityModal()],
+            ['installModal', () => window.closeInstallModal()]
+        ].forEach(([id, closeFn]) => {
+            const modalEl = document.getElementById(id);
+            if (!modalEl) return;
+            modalEl.addEventListener('click', (e) => {
+                if (e.target === modalEl) closeFn();
+            });
+        });
+
+        // 3) iPhone 홈 화면(PWA) 전용: 화면 왼쪽 끝(<=28px)에서 오른쪽으로 70px 이상 스와이프 시 전단계 복귀
+        let edgeSwipe = null;
+        document.addEventListener('touchstart', (e) => {
+            if (!e.touches || e.touches.length !== 1) {
+                edgeSwipe = null;
+                return;
+            }
+            const t = e.touches[0];
+            if (t.clientX > 28) {
+                edgeSwipe = null;
+                return;
+            }
+            const target = e.target;
+            if (target && target.closest && (target.closest('input[type="range"]') || target.closest('.overflow-x-auto'))) {
+                edgeSwipe = null;
+                return;
+            }
+            edgeSwipe = { x: t.clientX, y: t.clientY, time: Date.now() };
+        }, { passive: true });
+
+        document.addEventListener('touchend', (e) => {
+            if (!edgeSwipe || !e.changedTouches || e.changedTouches.length !== 1) {
+                edgeSwipe = null;
+                return;
+            }
+            const t = e.changedTouches[0];
+            const dx = t.clientX - edgeSwipe.x;
+            const dy = Math.abs(t.clientY - edgeSwipe.y);
+            const dt = Date.now() - edgeSwipe.time;
+            edgeSwipe = null;
+
+            if (dx >= 70 && dy <= 45 && dt <= 650) {
+                if (getOpenModalName() || navHistory.length > 0) {
+                    window.goBackStep();
+                }
+            }
+        }, { passive: true });
     }
 
     document.addEventListener('DOMContentLoaded', () => {

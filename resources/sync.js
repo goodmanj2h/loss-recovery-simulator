@@ -782,14 +782,20 @@
         if (cfg && keyEl && !keyEl.value) keyEl.value = cfg.anonKey;
 
         setModalNotice('', 'info');
-        window.switchSyncModalTab(tab);
+        winRef.switchSyncModalTab(tab);
         updateSyncUI();
         modal.classList.remove('hidden');
+        if (typeof window !== 'undefined' && typeof window.__notifyModalOpened === 'function') {
+            window.__notifyModalOpened('sync');
+        }
     };
 
     winRef.closeSyncModal = function () {
         const modal = document.getElementById('syncModal');
         if (modal) modal.classList.add('hidden');
+        if (typeof window !== 'undefined' && typeof window.__notifyModalClosed === 'function') {
+            window.__notifyModalClosed();
+        }
     };
 
     winRef.toggleSupabaseConfigBox = function () {
