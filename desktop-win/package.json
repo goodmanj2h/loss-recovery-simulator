@@ -1,6 +1,6 @@
 {
   "name": "loss-recovery-simulator",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "손실복구 시뮬레이터 — 주식 원금 복구 & 전략 계산기 (Zero-Network 오프라인 보안 에디션)",
   "main": "main.js",
   "author": "Jake",

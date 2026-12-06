@@ -86,6 +86,20 @@
             font-variant-numeric: tabular-nums;
         }
 
+        /* 금액 숨김(프라이버시) 모드 스타일 */
+        body.privacy-masked .comma-num-input {
+            color: transparent !important;
+            text-shadow: 0 0 9px rgba(15, 23, 42, 0.55) !important;
+            user-select: none;
+        }
+        body.privacy-masked .auto-readable-hint {
+            visibility: hidden !important;
+        }
+        body.privacy-masked .privacy-blur-text {
+            filter: blur(6px);
+            user-select: none;
+        }
+
         /* 인쇄/PDF 저장 시 내비게이션 바 숨기기 */
         @media print {
             header.no-print, .no-print {
@@ -165,6 +179,26 @@
                         $ USD
                     </button>
                 </div>
+                <button id="btnPrivacyToggle" type="button" onclick="window.togglePrivacyMode()"
+                    title="금액 숨김 모드 (Alt+H)" aria-pressed="false"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition-colors">
+                    <svg id="iconPrivacyEye" class="w-3.5 h-3.5 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <path d="M2 12C4.5 7.5 8 5.5 12 5.5C16 5.5 19.5 7.5 22 12C19.5 16.5 16 18.5 12 18.5C8 18.5 4.5 16.5 2 12Z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                        <circle cx="12" cy="12" r="2.7" stroke="currentColor" stroke-width="1.8"/>
+                    </svg>
+                    <span id="labelPrivacyToggle">금액 숨김</span>
+                </button>
+                <button id="btnOpenStocksModal" type="button" onclick="window.openStocksModal('manage')"
+                    title="내 보유 종목 암호화 금고 열기"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold transition-colors">
+                    <svg class="w-3.5 h-3.5 text-amber-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <rect x="3" y="6" width="18" height="14" rx="3" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8"/>
+                        <path d="M7 6V5C7 3.9 7.9 3 9 3H15C16.1 3 17 3.9 17 5V6" stroke="currentColor" stroke-width="1.8"/>
+                        <circle cx="16.5" cy="13" r="1.4" fill="currentColor"/>
+                    </svg>
+                    <span>내 종목</span>
+                    <span id="headerStockCountBadge" class="px-1.5 py-0.2 rounded-full bg-amber-600 text-white text-[10px] font-extrabold leading-4">0</span>
+                </button>
                 <button type="button" onclick="window.openSecurityModal()"
                     title="보안 및 개인정보 보호 검증 정보"
                     class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition-colors">
@@ -237,6 +271,24 @@
                                     초기화
                                 </button>
                             </div>
+                        </div>
+
+                        <!-- 내 보유 종목 빠른 불러오기 & 저장 바 -->
+                        <div id="simStockQuickBar" class="rounded-xl bg-amber-50/70 border border-amber-200/80 px-3 py-2 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-[11px] font-bold text-amber-900">저장된 보유 종목 빠른 선택</span>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <button type="button" onclick="window.openStocksModal('simulator')"
+                                        class="px-2 py-0.5 rounded-md bg-white border border-amber-300 hover:bg-amber-100 text-[11px] font-bold text-amber-900 transition-colors">
+                                        불러오기 · 다중합산
+                                    </button>
+                                    <button type="button" onclick="window.saveCurrentToStock('simulator')"
+                                        class="px-2 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-[11px] font-bold text-white transition-colors">
+                                        + 현재 값 저장
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="simStockQuickChips" class="flex flex-wrap gap-1.5 text-[11px] text-amber-800"></div>
                         </div>
 
                         <!-- 방식 A (기본): 평단가 × 보유 주식 수 자동 계산 (여러 종목 합산 지원) -->
@@ -526,6 +578,24 @@
                                     초기화
                                 </button>
                             </div>
+                        </div>
+
+                        <!-- 목표 주가 탭 내 보유 종목 빠른 선택 & 저장 바 -->
+                        <div id="profitStockQuickBar" class="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3 py-2 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-[11px] font-bold text-emerald-900">내 종목 바로 불러오기</span>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <button type="button" onclick="window.openStocksModal('profit')"
+                                        class="px-2 py-0.5 rounded-md bg-white border border-emerald-300 hover:bg-emerald-100 text-[11px] font-bold text-emerald-800 transition-colors">
+                                        종목 관리
+                                    </button>
+                                    <button type="button" onclick="window.saveCurrentToStock('profit')"
+                                        class="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-[11px] font-bold text-white transition-colors">
+                                        + 현재 종목 저장
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="profitStockQuickChips" class="flex flex-wrap gap-1.5 text-[11px] text-emerald-800"></div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-2.5">
@@ -853,10 +923,16 @@
                             </h2>
                             <p class="text-xs text-slate-500 mt-0.5">내 매수 평단가와 수량, 현재 주가를 입력하면 본전 주가와 목표 수익 주가를 계산합니다.</p>
                         </div>
-                        <button type="button" onclick="window.resetLabTab('avg')"
-                            class="shrink-0 px-2 py-1 rounded-md text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-slate-100 transition-colors">
-                            초기화
-                        </button>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="window.openStocksModal('avg')"
+                                class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-amber-900 transition-colors">
+                                내 종목 불러오기
+                            </button>
+                            <button type="button" onclick="window.resetLabTab('avg')"
+                                class="px-2 py-1 rounded-md text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-slate-100 transition-colors">
+                                초기화
+                            </button>
+                        </div>
                     </div>
                     <div class="space-y-3">
                         <div>
@@ -963,7 +1039,11 @@
                             </h2>
                             <p class="text-xs text-slate-500 mt-0.5">추가 자금을 투입하면 평단가와 복구 상승률이 얼마나 내려가는지 전/후를 비교합니다.</p>
                         </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
+                        <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                            <button type="button" onclick="window.openStocksModal('dca')"
+                                class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-amber-900 transition-colors">
+                                내 종목 불러오기
+                            </button>
                             <button type="button" onclick="window.syncDcaFromMain()"
                                 class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700">
                                 메인 조건 불러오기
@@ -1068,6 +1148,10 @@
                             <button type="button" onclick="window.copyDcaAfterToProfit()"
                                 class="no-print w-full mt-2 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors">
                                 물타기 후 평단가로 목표 수익 계산 →
+                            </button>
+                            <button type="button" onclick="window.applyDcaResultToStock()"
+                                class="no-print w-full px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-bold transition-colors">
+                                물타기 후 평단가·수량 내 보유 종목에 반영
                             </button>
                         </div>
                     </div>
@@ -1565,6 +1649,201 @@
             <div class="flex justify-end pt-1">
                 <button type="button" onclick="window.closeInstallModal()"
                     class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-bold text-white">닫기</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- 내 보유 종목 암호화 금고 모달 (등록·수정·삭제·다중 합산 불러오기) -->
+    <!-- ================================================================ -->
+    <div id="stocksModal" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+        <div class="bg-white rounded-2xl max-w-5xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+            <!-- 모달 헤더 -->
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70 shrink-0">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 text-amber-700 inline-flex items-center justify-center shrink-0">
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none">
+                            <rect x="3" y="6" width="18" height="14" rx="3" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.8"/>
+                            <path d="M7 6V5C7 3.9 7.9 3 9 3H15C16.1 3 17 3.9 17 5V6" stroke="currentColor" stroke-width="1.8"/>
+                            <circle cx="16.5" cy="13" r="1.4" fill="currentColor"/>
+                        </svg>
+                    </span>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                            <h3 class="text-base sm:text-lg font-extrabold text-slate-900 truncate">내 보유 종목 암호화 금고</h3>
+                            <span id="stocksModalCountBadge" class="px-2 py-0.5 rounded-full bg-amber-600 text-white text-[11px] font-extrabold">0개</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500">AES-256-GCM 암호화로 기기에만 저장되며, 어느 탭에서든 한 번에 불러옵니다.</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button id="btnModalPrivacyToggle" type="button" onclick="window.togglePrivacyMode()"
+                        class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors">
+                        <span id="labelModalPrivacyToggle">금액 숨김</span>
+                    </button>
+                    <button type="button" onclick="window.closeStocksModal()"
+                        class="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-800 font-bold text-sm inline-flex items-center justify-center">✕</button>
+                </div>
+            </div>
+
+            <!-- 포트폴리오 한눈에 보기 요약 바 -->
+            <div id="stocksPortfolioSummary" class="px-5 py-3 bg-slate-900 text-white border-b border-slate-800 shrink-0"></div>
+
+            <!-- 본문: 좌측 폼 + 우측 보유 종목 리스트 -->
+            <div class="flex-1 overflow-y-auto p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <!-- 좌측: 종목 등록 / 수정 폼 (5컬럼) -->
+                <div id="stockFormBox" class="lg:col-span-5 bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <h4 id="stockFormTitle" class="text-sm font-extrabold text-slate-900">새 보유 종목 등록</h4>
+                        <button id="btnStockFormCancel" type="button" onclick="window.resetStockForm()"
+                            class="hidden px-2 py-1 rounded-md bg-white border border-slate-300 text-[11px] font-bold text-slate-600 hover:text-rose-600">
+                            새 등록으로 전환
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2">
+                        <div class="col-span-2">
+                            <label for="stockNameInput" class="block text-[11px] font-bold text-slate-700 mb-1">종목명 <span class="text-rose-500">*</span></label>
+                            <input id="stockNameInput" type="text" maxlength="28" placeholder="예: 삼성전자, NVDA"
+                                class="w-full px-3 py-2 text-xs sm:text-sm font-bold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-medium">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-slate-700 mb-1">통화</label>
+                            <div class="grid grid-cols-2 rounded-xl bg-slate-200/80 p-0.5 border border-slate-300">
+                                <button id="stockCurrKRW" type="button" onclick="window.setStockFormCurrency('KRW')"
+                                    class="py-1.5 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 shadow-xs">KRW</button>
+                                <button id="stockCurrUSD" type="button" onclick="window.setStockFormCurrency('USD')"
+                                    class="py-1.5 rounded-lg text-[11px] font-semibold text-slate-600">USD</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <label for="stockBuyPriceInput" class="block text-[11px] font-bold text-slate-700 mb-1">매수 평단가 <span class="text-rose-500">*</span></label>
+                            <div class="relative">
+                                <input id="stockBuyPriceInput" type="text" inputmode="decimal" value="" placeholder="예: 85,000"
+                                    data-readable="money" data-readable-currency="KRW"
+                                    class="comma-num-input w-full pl-3 pr-8 py-2 text-xs sm:text-sm font-black bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-medium">
+                                <span class="stock-form-unit-suffix absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">원</span>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="stockSharesInput" class="block text-[11px] font-bold text-slate-700 mb-1">보유 주식 수 <span class="text-rose-500">*</span></label>
+                            <div class="relative">
+                                <input id="stockSharesInput" type="text" inputmode="decimal" value="" placeholder="예: 200"
+                                    data-readable="shares"
+                                    class="comma-num-input w-full pl-3 pr-7 py-2 text-xs sm:text-sm font-black bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-medium">
+                                <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">주</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <label for="stockCurPriceInput" class="block text-[11px] font-bold text-slate-700 mb-1">현재 주가 <span class="text-slate-400 font-normal">(선택)</span></label>
+                            <div class="relative">
+                                <input id="stockCurPriceInput" type="text" inputmode="decimal" value="" placeholder="손실률 자동 계산"
+                                    data-readable="money" data-readable-currency="KRW"
+                                    class="comma-num-input w-full pl-3 pr-8 py-2 text-xs font-bold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-medium">
+                                <span class="stock-form-unit-suffix absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">원</span>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="stockTargetPriceInput" class="block text-[11px] font-bold text-slate-700 mb-1">목표 주가 <span class="text-slate-400 font-normal">(선택)</span></label>
+                            <div class="relative">
+                                <input id="stockTargetPriceInput" type="text" inputmode="decimal" value="" placeholder="예상 수익 계산"
+                                    data-readable="money" data-readable-currency="KRW"
+                                    class="comma-num-input w-full pl-3 pr-8 py-2 text-xs font-bold bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder:text-slate-300 placeholder:font-medium">
+                                <span class="stock-form-unit-suffix absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">원</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="stockMemoInput" class="block text-[11px] font-bold text-slate-700 mb-1">메모 <span class="text-slate-400 font-normal">(선택)</span></label>
+                        <input id="stockMemoInput" type="text" maxlength="60" placeholder="예: 배당 장기계좌, 1차 분할매수"
+                            class="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300">
+                    </div>
+
+                    <!-- 수정 모드 전용: 추가 매수(물타기) / 일부 매도(차감) 도우미 -->
+                    <div id="stockTradeHelper" class="hidden rounded-xl bg-white border border-indigo-200 p-3 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] font-extrabold text-indigo-800">매매 수량 · 평단가 자동 조정 도우미</span>
+                            <div class="inline-flex rounded-lg bg-slate-100 p-0.5">
+                                <button id="tradeTabAddBtn" type="button" onclick="window.switchStockTradeTab('add')"
+                                    class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-indigo-700 shadow-xs">+ 추가 매수</button>
+                                <button id="tradeTabSellBtn" type="button" onclick="window.switchStockTradeTab('sell')"
+                                    class="px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-600">- 일부 매도</button>
+                            </div>
+                        </div>
+                        <div id="tradePanelAdd" class="space-y-2">
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <input id="tradeAddPrice" type="text" inputmode="decimal" value="" placeholder="추가 매수가"
+                                        data-readable="money" data-readable-currency="KRW"
+                                        class="comma-num-input w-full px-2.5 py-1.5 text-xs font-bold bg-slate-50 border border-slate-300 rounded-lg placeholder:text-slate-300">
+                                </div>
+                                <div>
+                                    <input id="tradeAddShares" type="text" inputmode="decimal" value="" placeholder="추가 수량(주)"
+                                        data-readable="shares"
+                                        class="comma-num-input w-full px-2.5 py-1.5 text-xs font-bold bg-slate-50 border border-slate-300 rounded-lg placeholder:text-slate-300">
+                                </div>
+                            </div>
+                            <button type="button" onclick="window.applyTradeAdjust('add')"
+                                class="w-full py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[11px] font-bold text-indigo-700 transition-colors">
+                                새 가중평균 평단가 · 수량 위 입력칸에 적용
+                            </button>
+                        </div>
+                        <div id="tradePanelSell" class="hidden space-y-2">
+                            <input id="tradeSellShares" type="text" inputmode="decimal" value="" placeholder="매도할 주식 수 (예: 50)"
+                                data-readable="shares"
+                                class="comma-num-input w-full px-2.5 py-1.5 text-xs font-bold bg-slate-50 border border-slate-300 rounded-lg placeholder:text-slate-300">
+                            <button type="button" onclick="window.applyTradeAdjust('sell')"
+                                class="w-full py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-bold text-rose-700 transition-colors">
+                                매도 후 남은 주식 수 적용
+                            </button>
+                        </div>
+                    </div>
+
+                    <button id="btnStockFormSubmit" type="button" onclick="window.submitStockForm()"
+                        class="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-extrabold shadow-sm transition-colors">
+                        보유 종목 암호화 저장
+                    </button>
+                </div>
+
+                <!-- 우측: 필터 + 다중 합산 불러오기 + 종목 카드 목록 (7컬럼) -->
+                <div class="lg:col-span-7 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+                            <button id="stockFilter-ALL" type="button" onclick="window.setStockFilter('ALL')"
+                                class="px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-xs">전체</button>
+                            <button id="stockFilter-KRW" type="button" onclick="window.setStockFilter('KRW')"
+                                class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600">KRW</button>
+                            <button id="stockFilter-USD" type="button" onclick="window.setStockFilter('USD')"
+                                class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600">USD</button>
+                        </div>
+                        <input id="stockSearchInput" type="text" maxlength="30" placeholder="종목명 · 메모 검색..."
+                            class="flex-1 min-w-[160px] max-w-xs px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    </div>
+
+                    <!-- 다중 선택 합산 액션 바 -->
+                    <div id="stocksMultiActionBar" class="rounded-xl bg-indigo-50 border border-indigo-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 text-xs">
+                            <span id="selectedStockCountText" class="font-extrabold text-indigo-900">0개 선택됨</span>
+                            <button type="button" onclick="window.selectAllVisibleStocks()" class="text-[11px] font-bold text-indigo-700 hover:underline">전체 선택</button>
+                            <span class="text-indigo-300">|</span>
+                            <button type="button" onclick="window.clearSelectedStocks()" class="text-[11px] font-semibold text-slate-500 hover:underline">해제</button>
+                        </div>
+                        <button id="btnLoadSelectedStocks" type="button" onclick="window.loadSelectedStocksToSimulator()"
+                            class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+                            선택 종목 손실복구 합산 불러오기
+                        </button>
+                    </div>
+
+                    <!-- 저장된 종목 카드 리스트 -->
+                    <div id="stocksListContainer" class="space-y-2.5"></div>
+                </div>
             </div>
         </div>
     </div>

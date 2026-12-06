@@ -25,11 +25,23 @@
         lossPct: 0,               // 손실률 (%) 0 ~ 99.9
         feeEnabled: false,        // 매도 수수료·세금 반영 여부
         feePct: 0.20,             // 매도 비용률 (%)
-        mainTab: 'simulator',     // 'simulator' | 'lab' | 'guide'
+        mainTab: 'simulator',     // 'simulator' | 'profit' | 'lab' | 'guide'
         labSubTab: 'avg',         // 'avg' | 'dca' | 'roadmap' | 'compare' | 'scenarios'
         dcaMode: 'amount',        // 'amount' | 'shares'
         roadmapPeriod: 'year',    // 'year' | 'month'
-        scenarios: []             // 저장된 시나리오 목록
+        scenarios: [],            // 저장된 시나리오 목록
+        stocks: [],               // 저장된 내 보유 종목 포트폴리오 금고
+        privacyMode: false,       // 금액 숨김(프라이버시) 모드 여부
+        selectedStockIds: [],     // 다중 선택 합산 체크된 종목 ID 목록
+        editingStockId: null,     // 현재 수정 중인 보유 종목 ID (null이면 신규 등록)
+        activeLoadedStockId: null,// 물타기·실험실로 불러온 대상 종목 ID
+        stockFormCurrency: 'KRW', // 종목 등록 폼 통화 ('KRW' | 'USD')
+        stockFilterCurr: 'ALL',   // 종목 목록 통화 필터 ('ALL' | 'KRW' | 'USD')
+        stockSearchQuery: '',     // 종목 검색어
+        stockTradeTab: 'add',     // 수정 도우미 탭 ('add' | 'sell')
+        stocksReturnContext: 'manage', // 모달 닫기·저장 후 연동 컨텍스트
+        vaultLoaded: false,       // 금고 초기 로드 완료 여부 (조기 덮어쓰기 방지)
+        lastSession: null         // 직전 작업 스냅샷
     };
 
     // Chart.js 인스턴스 보관 (업데이트 시 재사용 또는 재생성)
@@ -151,6 +163,9 @@
     /** 입력란 유형('money' | 'shares' | 'fx' | 'pct' | 'rate')에 맞춰 실시간 한글 읽기 문자열을 생성합니다. */
     function formatReadableInputValue(num, kind = 'money', currencyOverride = null) {
         if (!Number.isFinite(num) || num <= 0) return '';
+        if (state.privacyMode && (kind === 'money' || kind === 'shares' || kind === 'fx')) {
+            return '••••';
+        }
         if (kind === 'money') {
             const curr = currencyOverride || state.currency;
             const exact = formatExactKoreanNumber(num, 2);
@@ -181,15 +196,24 @@
         return formatExactKoreanNumber(num, 4);
     }
 
-    /** 현재 선택된 통화(KRW / USD)에 맞춰 금액 문자열을 포맷팅합니다. */
+    /** 현재 선택된 통화(KRW / USD)에 맞춰 금액 문자열을 포맷팅합니다. (금액 숨김 모드 반영) */
     function formatMoney(amount, currencyOverride) {
         const curr = currencyOverride || state.currency;
+        if (state.privacyMode) {
+            return curr === 'USD' ? '$••••' : '••••원';
+        }
         if (curr === 'USD') {
             const sign = amount < 0 ? '-' : '';
             const abs = Math.abs(amount);
             return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         }
         return formatKoreanReadable(amount);
+    }
+
+    /** 주식 수량 문자열을 반환합니다 (금액 숨김 모드 시 '••••주'). */
+    function formatSharesText(count, maxDecimals = 2) {
+        if (state.privacyMode) return '••••주';
+        return `${Number(count).toLocaleString('ko-KR', { maximumFractionDigits: maxDecimals })}주`;
     }
 
     /** 입력창 내부에 표시할 숫자 문자열(콤마 포함)을 만듭니다. */
@@ -277,9 +301,13 @@
         }
     }
 
-    /** 주가/단가 포맷팅 (원화는 소수 없이 또는 필요시 소수, 달러는 소수 2자리). */
-    function formatUnitPrice(price) {
-        if (state.currency === 'USD') {
+    /** 주가/단가 포맷팅 (원화는 소수 없이, 달러는 소수 2자리; 금액 숨김 모드 반영). */
+    function formatUnitPrice(price, currencyOverride) {
+        const curr = currencyOverride || state.currency;
+        if (state.privacyMode) {
+            return curr === 'USD' ? '$••••' : '••••원';
+        }
+        if (curr === 'USD') {
             return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         }
         return `${Math.round(price).toLocaleString('ko-KR')}원`;
@@ -503,6 +531,9 @@
         // 3) 실시간 차트 2종 갱신
         renderSimulatorCharts(res);
         refreshAllReadableHints();
+        if (activeSource !== 'init' && activeSource !== 'restore' && activeSource !== 'privacy') {
+            scheduleSessionAutoSave();
+        }
     }
 
     /** 메인 시뮬레이터의 막대 비교 차트 & J-Curve 내 위치 트래커를 렌더링합니다. */
@@ -1248,22 +1279,169 @@
         localStorage.setItem(WEB_CIPHER_KEY, JSON.stringify(payload));
     }
 
-    /** 브라우저/PWA 환경에서 Web Crypto AES-256-GCM 암호문을 복호화합니다. */
-    async function loadWebEncryptedScenarios() {
-        if (!(window.crypto && window.crypto.subtle && window.indexedDB)) return [];
+    /** 기존 v1(배열)과 v2(통합 금고 객체) 데이터를 안전하게 파싱·마이그레이션합니다. */
+    function parseVaultData(parsed) {
+        if (Array.isArray(parsed)) {
+            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null };
+        }
+        if (parsed && typeof parsed === 'object') {
+            return {
+                scenarios: Array.isArray(parsed.scenarios) ? parsed.scenarios : [],
+                stocks: Array.isArray(parsed.stocks) ? parsed.stocks : [],
+                privacyMode: Boolean(parsed.privacyMode),
+                lastSession: parsed.lastSession && typeof parsed.lastSession === 'object' ? parsed.lastSession : null
+            };
+        }
+        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null };
+    }
+
+    /** 현재 시뮬레이터 + 목표 주가 수익 탭의 입력 스냅샷을 직렬화합니다. */
+    function buildCurrentSessionSnapshot() {
+        const profitBuyPrice = Math.max(0, parseCleanNumber(document.getElementById('profitBuyPrice')?.value, 0));
+        const profitShares = Math.max(0, parseCleanNumber(document.getElementById('profitShares')?.value, 0));
+        const profitCurPrice = Math.max(0, parseCleanNumber(document.getElementById('profitCurPrice')?.value, 0));
+        const profitTargetPrice = Math.max(0, parseCleanNumber(document.getElementById('profitTargetPrice')?.value, 0));
+        const hasMainData = state.capital > 0 || state.lossPct > 0 || state.holdings.some(h => h.name || h.unitPrice > 0 || h.shares > 0);
+        const hasProfitData = profitBuyPrice > 0 || profitShares > 0 || profitCurPrice > 0 || profitTargetPrice > 0;
+        if (!hasMainData && !hasProfitData) {
+            return null;
+        }
+        return {
+            savedAt: new Date().toISOString(),
+            currency: state.currency,
+            capitalMode: state.capitalMode,
+            holdings: state.holdings.map(h => ({
+                id: h.id,
+                name: String(h.name || ''),
+                unitPrice: Number(h.unitPrice) || 0,
+                shares: Number(h.shares) || 0
+            })),
+            capital: state.capital,
+            lossPct: state.lossPct,
+            feeEnabled: state.feeEnabled,
+            feePct: state.feePct,
+            profit: {
+                buyPrice: profitBuyPrice,
+                shares: profitShares,
+                curPrice: profitCurPrice,
+                targetPrice: profitTargetPrice,
+                taxEnabled: Boolean(document.getElementById('toggleProfitTax')?.checked),
+                feePct: document.getElementById('profitFeePct')?.value || '',
+                usTaxEnabled: Boolean(document.getElementById('toggleUsTax')?.checked),
+                fxRate: document.getElementById('profitFxRate')?.value || ''
+            }
+        };
+    }
+
+    /** 브라우저/PWA 환경에서 Web Crypto AES-256-GCM 암호문을 복호화합니다 (v1·v2 공용). */
+    async function loadWebEncryptedVault() {
+        if (!(window.crypto && window.crypto.subtle && window.indexedDB)) return parseVaultData(null);
         const raw = localStorage.getItem(WEB_CIPHER_KEY);
-        if (!raw) return [];
+        if (!raw) return parseVaultData(null);
         const payload = JSON.parse(raw);
         const key = await getOrCreateWebCryptoKey();
         const iv = base64ToBytes(payload.iv);
         const cipherBytes = base64ToBytes(payload.data);
         const plainBuf = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
         const decoded = new TextDecoder().decode(plainBuf);
-        const parsed = JSON.parse(decoded);
-        return Array.isArray(parsed) ? parsed : [];
+        return parseVaultData(JSON.parse(decoded));
     }
 
-    /** 플랫폼별(macOS CryptoKit -> Windows DPAPI -> Web Crypto AES-256-GCM) 저장소에서 시나리오를 불러옵니다. */
+    let sessionAutoSaveTimer = null;
+
+    /** 입력 변경 직후 600ms 디바운스로 마지막 작업 스냅샷을 암호화 금고에 자동 저장합니다. */
+    function scheduleSessionAutoSave() {
+        if (!state.vaultLoaded) return;
+        if (sessionAutoSaveTimer) clearTimeout(sessionAutoSaveTimer);
+        sessionAutoSaveTimer = setTimeout(() => {
+            persistVault(true);
+        }, 600);
+    }
+
+    /** 저장된 직전 작업 스냅샷(lastSession)을 화면 입력란에 복원합니다. */
+    function applyLastSession(session) {
+        if (!session || typeof session !== 'object') return;
+        if (session.currency === 'USD' || session.currency === 'KRW') {
+            if (state.currency !== session.currency) {
+                window.setCurrency(session.currency);
+            }
+        }
+        state.capitalMode = session.capitalMode === 'direct' ? 'direct' : 'shares';
+        if (Array.isArray(session.holdings) && session.holdings.length > 0) {
+            state.holdings = session.holdings.map((h, i) => ({
+                id: Number(h.id) || (i + 1),
+                name: String(h.name || ''),
+                unitPrice: Math.max(0, Number(h.unitPrice) || 0),
+                shares: Math.max(0, Number(h.shares) || 0)
+            }));
+            const maxId = state.holdings.reduce((m, item) => Math.max(m, item.id), 0);
+            state.nextHoldingId = Math.max(2, maxId + 1);
+        }
+        state.capital = Math.max(0, Number(session.capital) || 0);
+        state.lossPct = clamp(Number(session.lossPct) || 0, 0, 99.9);
+        state.feeEnabled = Boolean(session.feeEnabled);
+        state.feePct = clamp(Number(session.feePct) || 0.20, 0, 20);
+
+        const toggleFeeEl = document.getElementById('toggleFee');
+        const feeBoxEl = document.getElementById('feeOptionsBox');
+        const inputFeePctEl = document.getElementById('inputFeePct');
+        if (toggleFeeEl) toggleFeeEl.checked = state.feeEnabled;
+        if (feeBoxEl) feeBoxEl.classList.toggle('hidden', !state.feeEnabled);
+        if (inputFeePctEl) inputFeePctEl.value = state.feePct;
+
+        renderHoldingsList();
+        window.setCapitalMode(state.capitalMode);
+        if (state.capitalMode === 'direct') {
+            updateSimulatorUI('restore');
+        }
+
+        if (session.profit && typeof session.profit === 'object') {
+            const p = session.profit;
+            const buyEl = document.getElementById('profitBuyPrice');
+            const shEl = document.getElementById('profitShares');
+            const curEl = document.getElementById('profitCurPrice');
+            const tgtEl = document.getElementById('profitTargetPrice');
+            if (buyEl) buyEl.value = formatInputAmountOrEmpty(Number(p.buyPrice) || 0);
+            if (shEl) shEl.value = formatCountOrEmpty(Number(p.shares) || 0);
+            if (curEl) curEl.value = formatInputAmountOrEmpty(Number(p.curPrice) || 0);
+            if (tgtEl) tgtEl.value = formatInputAmountOrEmpty(Number(p.targetPrice) || 0);
+
+            const taxToggle = document.getElementById('toggleProfitTax');
+            const taxBox = document.getElementById('profitTaxBox');
+            const feeInput = document.getElementById('profitFeePct');
+            const usToggle = document.getElementById('toggleUsTax');
+            const fxRow = document.getElementById('usTaxFxRow');
+            const fxInput = document.getElementById('profitFxRate');
+            if (taxToggle) taxToggle.checked = Boolean(p.taxEnabled);
+            if (taxBox) taxBox.classList.toggle('hidden', !Boolean(p.taxEnabled));
+            if (feeInput) feeInput.value = p.feePct || '';
+            if (usToggle) usToggle.checked = Boolean(p.usTaxEnabled);
+            if (fxRow) fxRow.classList.toggle('hidden', !Boolean(p.usTaxEnabled));
+            if (fxInput) fxInput.value = p.fxRate || '';
+            updateProfitSimulator('restore');
+        }
+    }
+
+    /** 로드된 통합 금고 상태를 앱 전역에 적용합니다. */
+    function applyVaultPayload(vault) {
+        state.scenarios = vault.scenarios;
+        state.stocks = vault.stocks;
+        state.privacyMode = Boolean(vault.privacyMode);
+        state.lastSession = vault.lastSession;
+        state.vaultLoaded = true;
+
+        if (typeof syncPrivacyUI === 'function') syncPrivacyUI();
+        if (vault.lastSession) {
+            applyLastSession(vault.lastSession);
+        } else {
+            updateSimulatorUI('restore');
+            updateProfitSimulator('restore');
+        }
+        renderScenarioTable();
+        if (typeof renderStocksUI === 'function') renderStocksUI();
+    }
+
+    /** 플랫폼별(macOS CryptoKit -> Windows DPAPI -> Web Crypto AES-256-GCM) 저장소에서 통합 금고를 불러옵니다. */
     async function loadScenarios() {
         const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
         if (macBridge) {
@@ -1273,25 +1451,33 @@
         if (window.desktopScenarioStore) {
             try {
                 const jsonStr = await window.desktopScenarioStore.load();
-                const parsed = JSON.parse(jsonStr);
-                state.scenarios = Array.isArray(parsed) ? parsed : [];
+                const vault = parseVaultData(JSON.parse(jsonStr));
+                applyVaultPayload(vault);
             } catch (e) {
-                state.scenarios = [];
+                applyVaultPayload(parseVaultData(null));
             }
-            renderScenarioTable();
             return;
         }
         try {
-            state.scenarios = await loadWebEncryptedScenarios();
+            const vault = await loadWebEncryptedVault();
+            applyVaultPayload(vault);
         } catch (e) {
-            state.scenarios = [];
+            applyVaultPayload(parseVaultData(null));
         }
-        renderScenarioTable();
     }
 
-    /** 현재 state.scenarios 배열을 현재 플랫폼의 암호화 저장소에 안전하게 저장합니다. */
-    async function persistScenarios() {
-        const json = JSON.stringify(state.scenarios);
+    /** 시나리오·보유 종목·프라이버시 설정·최근 세션을 통합 금고 v2 JSON으로 암호화 저장합니다. */
+    async function persistVault(includeSession = true) {
+        const nextSession = includeSession ? buildCurrentSessionSnapshot() : state.lastSession;
+        state.lastSession = nextSession;
+        const vaultObj = {
+            version: 2,
+            scenarios: state.scenarios,
+            stocks: state.stocks,
+            privacyMode: state.privacyMode,
+            lastSession: nextSession
+        };
+        const json = JSON.stringify(vaultObj);
         const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
         if (macBridge) {
             macBridge.postMessage({
@@ -1315,16 +1501,20 @@
         }
     }
 
-    /** Swift에서 복호화된 시나리오 목록(Base64 JSON)을 전달받을 때 호출되는 콜백 */
+    /** 기존 시나리오 저장 호환 래퍼 */
+    async function persistScenarios() {
+        return persistVault(true);
+    }
+
+    /** Swift에서 복호화된 금고 데이터(Base64 JSON)를 전달받을 때 호출되는 콜백 */
     window.__onNativeScenariosLoaded = function (base64Json) {
         try {
             const decoded = decodeBase64Utf8(base64Json);
-            const parsed = JSON.parse(decoded);
-            state.scenarios = Array.isArray(parsed) ? parsed : [];
+            const vault = parseVaultData(JSON.parse(decoded));
+            applyVaultPayload(vault);
         } catch (e) {
-            state.scenarios = [];
+            applyVaultPayload(parseVaultData(null));
         }
-        renderScenarioTable();
     };
 
     window.__onNativeScenarioSaved = function (success) {
@@ -1537,6 +1727,7 @@
         updateRoadmapCalculator();
         updateCompareCalculator();
         renderScenarioTable();
+        if (typeof renderStocksUI === 'function') renderStocksUI();
         refreshAllReadableHints();
     };
 
@@ -1557,9 +1748,14 @@
 
         if (validRows.length === 1) {
             const h = validRows[0];
-            const shareText = Number(h.shares).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
-            const labelPrefix = h.name && h.name.trim() ? `[${h.name.trim()}] ` : '';
-            formulaEl.textContent = `${labelPrefix}${formatUnitPrice(h.unitPrice)} × ${shareText}주`;
+            if (state.privacyMode) {
+                const labelPrefix = h.name && h.name.trim() ? `[${h.name.trim()}] ` : '';
+                formulaEl.textContent = `${labelPrefix}금액 숨김 모드 활성 중`;
+            } else {
+                const shareText = Number(h.shares).toLocaleString('ko-KR', { maximumFractionDigits: 4 });
+                const labelPrefix = h.name && h.name.trim() ? `[${h.name.trim()}] ` : '';
+                formulaEl.textContent = `${labelPrefix}${formatUnitPrice(h.unitPrice)} × ${shareText}주`;
+            }
         } else {
             formulaEl.textContent = `${validRows.length}개 종목 매수 금액 합산 (평단가 × 수량)`;
         }
@@ -2035,12 +2231,16 @@
         elNetAmt.textContent = `${netSign}${formatMoney(Math.abs(calc.netProfit))}`;
         elNetAmt.className = `text-4xl sm:text-5xl font-black tracking-tight mt-1 ${calc.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
 
-        const exactNetText = state.currency === 'USD'
-            ? `${netSign}$${Math.abs(calc.netProfit).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-            : `${netSign}${Math.round(Math.abs(calc.netProfit)).toLocaleString('ko-KR')}원`;
-        document.getElementById('profitExactAmount').textContent = taxEnabled
-            ? `정확한 세후 순수익 ${exactNetText} (세전 ${calc.grossProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(calc.grossProfit))})`
-            : `정확한 예상 수익 ${exactNetText}`;
+        if (state.privacyMode) {
+            document.getElementById('profitExactAmount').textContent = '금액 숨김 모드 활성 중 (비율과 배수만 표시)';
+        } else {
+            const exactNetText = state.currency === 'USD'
+                ? `${netSign}$${Math.abs(calc.netProfit).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : `${netSign}${Math.round(Math.abs(calc.netProfit)).toLocaleString('ko-KR')}원`;
+            document.getElementById('profitExactAmount').textContent = taxEnabled
+                ? `정확한 세후 순수익 ${exactNetText} (세전 ${calc.grossProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(calc.grossProfit))})`
+                : `정확한 예상 수익 ${exactNetText}`;
+        }
 
         const elNetPct = document.getElementById('profitNetPct');
         elNetPct.textContent = `${calc.netReturnPct >= 0 ? '+' : ''}${calc.netReturnPct.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
@@ -2062,6 +2262,9 @@
 
         // 4) 차트 2종 갱신
         renderProfitCharts(buyPrice, shares, targetPrice, calc);
+        if (activeSource !== 'init' && activeSource !== 'restore' && activeSource !== 'privacy') {
+            scheduleSessionAutoSave();
+        }
     }
 
     /** 분할 익절 시뮬레이터 UI를 계산해 업데이트합니다. */
@@ -2096,7 +2299,7 @@
         }
 
         document.getElementById('profitRemainHolding').textContent =
-            `${remainShares.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}주 (${formatMoney(remainVal)})`;
+            `${formatSharesText(remainShares, 2)} (${formatMoney(remainVal)})`;
     }
 
     /** 목표 주가별 수익 시나리오 표를 렌더링합니다. */
@@ -2348,6 +2551,718 @@
         window.switchMainTab('profit');
     };
 
+    // =========================================================================
+    // 7-C. 내 보유 종목 암호화 금고 (CRUD · 다중 합산 불러오기 · 매매 도우미)
+    // =========================================================================
+
+    /** 추가 매수 또는 일부 매도 후 새 평단가와 보유 수량을 계산합니다. */
+    function calcTradeAdjustedStock(buyPrice, shares, mode, tradePrice, tradeShares) {
+        const curPrice = Math.max(0, Number(buyPrice) || 0);
+        const curShares = Math.max(0, Number(shares) || 0);
+        const qty = Math.max(0, Number(tradeShares) || 0);
+        if (mode === 'add') {
+            const addP = Math.max(0, Number(tradePrice) || 0);
+            if (addP <= 0 || qty <= 0) return { buyPrice: curPrice, shares: curShares, soldOut: false };
+            const totalShares = curShares + qty;
+            const totalCost = curPrice * curShares + addP * qty;
+            const nextAvg = totalShares > 0 ? totalCost / totalShares : curPrice;
+            return { buyPrice: nextAvg, shares: totalShares, soldOut: false };
+        }
+        const nextShares = Math.max(0, curShares - qty);
+        return {
+            buyPrice: curPrice,
+            shares: nextShares,
+            soldOut: nextShares <= 0
+        };
+    }
+
+    /** 선택된 보유 종목 목록으로부터 손실복구 STEP 1 합산 데이터와 가중 손실률을 계산합니다. */
+    function buildMultiStockLoadPayload(stocksList, targetCurrency) {
+        const filtered = stocksList.filter(s => s.currency === targetCurrency && s.buyPrice > 0 && s.shares > 0);
+        const holdings = filtered.map((s, idx) => ({
+            id: idx + 1,
+            name: String(s.name || ''),
+            unitPrice: Number(s.buyPrice) || 0,
+            shares: Number(s.shares) || 0
+        }));
+        const totalCapital = holdings.reduce((sum, h) => sum + (h.unitPrice * h.shares), 0);
+
+        const hasAnyCurPrice = filtered.some(s => Number(s.curPrice) > 0);
+        let lossPct = 0;
+        if (hasAnyCurPrice && totalCapital > 0) {
+            const totalCurVal = filtered.reduce((sum, s) => {
+                const effCur = Number(s.curPrice) > 0 ? Number(s.curPrice) : Number(s.buyPrice);
+                return sum + (effCur * Number(s.shares));
+            }, 0);
+            lossPct = totalCurVal < totalCapital
+                ? clamp(((totalCapital - totalCurVal) / totalCapital) * 100, 0, 99.9)
+                : 0;
+        }
+        return { holdings, totalCapital, lossPct, hasAnyCurPrice, count: filtered.length };
+    }
+
+    /** 종목 등록·수정 폼의 통화 스위치 상태를 갱신합니다. */
+    window.setStockFormCurrency = function (curr) {
+        state.stockFormCurrency = curr === 'USD' ? 'USD' : 'KRW';
+        const btnKrw = document.getElementById('stockCurrKRW');
+        const btnUsd = document.getElementById('stockCurrUSD');
+        if (btnKrw && btnUsd) {
+            if (state.stockFormCurrency === 'USD') {
+                btnUsd.className = 'py-1.5 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 shadow-xs';
+                btnKrw.className = 'py-1.5 rounded-lg text-[11px] font-semibold text-slate-600';
+            } else {
+                btnKrw.className = 'py-1.5 rounded-lg text-[11px] font-extrabold bg-white text-slate-900 shadow-xs';
+                btnUsd.className = 'py-1.5 rounded-lg text-[11px] font-semibold text-slate-600';
+            }
+        }
+        document.querySelectorAll('.stock-form-unit-suffix').forEach(el => {
+            el.textContent = state.stockFormCurrency === 'USD' ? 'USD' : '원';
+        });
+        ['stockBuyPriceInput', 'stockCurPriceInput', 'stockTargetPriceInput', 'tradeAddPrice'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.dataset.readableCurrency = state.stockFormCurrency;
+        });
+        const buyInput = document.getElementById('stockBuyPriceInput');
+        if (buyInput) buyInput.placeholder = state.stockFormCurrency === 'USD' ? '예: 120' : '예: 85,000';
+        refreshAllReadableHints();
+    };
+
+    /** 종목 추가 매수 / 일부 매도 도우미 탭 전환 */
+    window.switchStockTradeTab = function (tab) {
+        state.stockTradeTab = tab === 'sell' ? 'sell' : 'add';
+        const btnAdd = document.getElementById('tradeTabAddBtn');
+        const btnSell = document.getElementById('tradeTabSellBtn');
+        const panelAdd = document.getElementById('tradePanelAdd');
+        const panelSell = document.getElementById('tradePanelSell');
+        if (!btnAdd || !btnSell || !panelAdd || !panelSell) return;
+
+        if (state.stockTradeTab === 'sell') {
+            btnSell.className = 'px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-rose-700 shadow-xs';
+            btnAdd.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-600';
+            panelSell.classList.remove('hidden');
+            panelAdd.classList.add('hidden');
+        } else {
+            btnAdd.className = 'px-2 py-0.5 rounded-md text-[10px] font-bold bg-white text-indigo-700 shadow-xs';
+            btnSell.className = 'px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-600';
+            panelAdd.classList.remove('hidden');
+            panelSell.classList.add('hidden');
+        }
+    };
+
+    /** 수정 도우미에서 추가 매수 / 일부 매도 계산 결과를 폼 입력란에 즉시 적용합니다. */
+    window.applyTradeAdjust = function (mode) {
+        const curBuy = Math.max(0, parseCleanNumber(document.getElementById('stockBuyPriceInput')?.value, 0));
+        const curShares = Math.max(0, parseCleanNumber(document.getElementById('stockSharesInput')?.value, 0));
+        const curr = state.stockFormCurrency;
+        const fmtPrice = (v) => curr === 'USD'
+            ? (v > 0 ? Number(v.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '')
+            : (v > 0 ? Math.round(v).toLocaleString('ko-KR') : '');
+
+        if (mode === 'add') {
+            const addP = Math.max(0, parseCleanNumber(document.getElementById('tradeAddPrice')?.value, 0));
+            const addQ = Math.max(0, parseCleanNumber(document.getElementById('tradeAddShares')?.value, 0));
+            if (addP <= 0 || addQ <= 0) {
+                alert('추가 매수가와 추가 수량을 모두 입력해 주세요.');
+                return;
+            }
+            const next = calcTradeAdjustedStock(curBuy, curShares, 'add', addP, addQ);
+            document.getElementById('stockBuyPriceInput').value = fmtPrice(next.buyPrice);
+            document.getElementById('stockSharesInput').value = formatCountOrEmpty(next.shares, 4);
+            document.getElementById('tradeAddPrice').value = '';
+            document.getElementById('tradeAddShares').value = '';
+            refreshAllReadableHints();
+            return;
+        }
+
+        const sellQ = Math.max(0, parseCleanNumber(document.getElementById('tradeSellShares')?.value, 0));
+        if (sellQ <= 0) {
+            alert('매도할 주식 수를 입력해 주세요.');
+            return;
+        }
+        const next = calcTradeAdjustedStock(curBuy, curShares, 'sell', 0, sellQ);
+        if (next.soldOut) {
+            if (state.editingStockId && confirm('보유 수량이 0주가 되어 전량 매도 상태입니다. 이 종목을 목록에서 삭제할까요?')) {
+                window.deleteStockItem(state.editingStockId, true);
+                window.resetStockForm();
+            } else {
+                document.getElementById('stockSharesInput').value = '';
+                document.getElementById('tradeSellShares').value = '';
+                refreshAllReadableHints();
+            }
+            return;
+        }
+        document.getElementById('stockSharesInput').value = formatCountOrEmpty(next.shares, 4);
+        document.getElementById('tradeSellShares').value = '';
+        refreshAllReadableHints();
+    };
+
+    /** 종목 등록·수정 폼을 초기 신규 등록 상태로 리셋합니다. */
+    window.resetStockForm = function () {
+        state.editingStockId = null;
+        const titleEl = document.getElementById('stockFormTitle');
+        const submitEl = document.getElementById('btnStockFormSubmit');
+        const cancelEl = document.getElementById('btnStockFormCancel');
+        const helperEl = document.getElementById('stockTradeHelper');
+        if (titleEl) titleEl.textContent = '새 보유 종목 등록';
+        if (submitEl) submitEl.textContent = '보유 종목 암호화 저장';
+        if (cancelEl) cancelEl.classList.add('hidden');
+        if (helperEl) helperEl.classList.add('hidden');
+
+        ['stockNameInput', 'stockBuyPriceInput', 'stockSharesInput', 'stockCurPriceInput', 'stockTargetPriceInput', 'stockMemoInput', 'tradeAddPrice', 'tradeAddShares', 'tradeSellShares'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        window.setStockFormCurrency(state.currency);
+        refreshAllReadableHints();
+    };
+
+    /** 종목 등록·수정을 제출해 암호화 금고에 저장합니다. */
+    window.submitStockForm = function () {
+        const name = (document.getElementById('stockNameInput')?.value || '').trim();
+        const buyPrice = Math.max(0, parseCleanNumber(document.getElementById('stockBuyPriceInput')?.value, 0));
+        const shares = Math.max(0, parseCleanNumber(document.getElementById('stockSharesInput')?.value, 0));
+        const curPrice = Math.max(0, parseCleanNumber(document.getElementById('stockCurPriceInput')?.value, 0));
+        const targetPrice = Math.max(0, parseCleanNumber(document.getElementById('stockTargetPriceInput')?.value, 0));
+        const memo = (document.getElementById('stockMemoInput')?.value || '').trim();
+
+        if (!name) {
+            alert('종목명을 입력해 주세요. (예: 삼성전자, NVDA)');
+            document.getElementById('stockNameInput')?.focus();
+            return;
+        }
+        if (buyPrice <= 0 || shares <= 0) {
+            alert('매수 평단가와 보유 주식 수는 0보다 커야 합니다.');
+            return;
+        }
+
+        const nowLabel = new Date().toLocaleDateString('ko-KR');
+        const roundedBuy = state.stockFormCurrency === 'USD' ? Number(buyPrice.toFixed(4)) : Math.round(buyPrice * 100) / 100;
+
+        if (state.editingStockId) {
+            const idx = state.stocks.findIndex(s => s.id === state.editingStockId);
+            if (idx >= 0) {
+                state.stocks[idx] = {
+                    ...state.stocks[idx],
+                    name,
+                    currency: state.stockFormCurrency,
+                    buyPrice: roundedBuy,
+                    shares,
+                    curPrice,
+                    targetPrice,
+                    memo,
+                    updatedAt: nowLabel
+                };
+            }
+        } else {
+            state.stocks.unshift({
+                id: `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                name,
+                currency: state.stockFormCurrency,
+                buyPrice: roundedBuy,
+                shares,
+                curPrice,
+                targetPrice,
+                memo,
+                updatedAt: nowLabel
+            });
+        }
+
+        persistVault(true);
+        window.resetStockForm();
+        renderStocksUI();
+    };
+
+    /** 특정 종목을 좌측 수정 폼으로 불러옵니다. */
+    window.editStockItem = function (stockId) {
+        const item = state.stocks.find(s => s.id === stockId);
+        if (!item) return;
+        state.editingStockId = item.id;
+        window.setStockFormCurrency(item.currency || 'KRW');
+
+        const fmtP = (v) => {
+            if (!(v > 0)) return '';
+            return item.currency === 'USD'
+                ? Number(v.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 })
+                : Math.round(v).toLocaleString('ko-KR');
+        };
+
+        document.getElementById('stockNameInput').value = item.name || '';
+        document.getElementById('stockBuyPriceInput').value = fmtP(item.buyPrice);
+        document.getElementById('stockSharesInput').value = formatCountOrEmpty(item.shares, 4);
+        document.getElementById('stockCurPriceInput').value = fmtP(item.curPrice);
+        document.getElementById('stockTargetPriceInput').value = fmtP(item.targetPrice);
+        document.getElementById('stockMemoInput').value = item.memo || '';
+
+        document.getElementById('stockFormTitle').textContent = `'${item.name}' 정보 수정`;
+        document.getElementById('btnStockFormSubmit').textContent = '수정 내용 암호화 저장';
+        document.getElementById('btnStockFormCancel').classList.remove('hidden');
+        document.getElementById('stockTradeHelper').classList.remove('hidden');
+        window.switchStockTradeTab('add');
+        refreshAllReadableHints();
+        document.getElementById('stockNameInput').focus();
+    };
+
+    /** 보유 종목 삭제 (전량 매도 정리) */
+    window.deleteStockItem = function (stockId, skipConfirm = false) {
+        const target = state.stocks.find(s => s.id === stockId);
+        if (!target) return;
+        if (!skipConfirm && !confirm(`'${target.name}' 종목을 내 보유 종목에서 삭제할까요? (전량 매도 등)`)) {
+            return;
+        }
+        state.stocks = state.stocks.filter(s => s.id !== stockId);
+        state.selectedStockIds = state.selectedStockIds.filter(id => id !== stockId);
+        if (state.editingStockId === stockId) window.resetStockForm();
+        if (state.activeLoadedStockId === stockId) state.activeLoadedStockId = null;
+        persistVault(true);
+        renderStocksUI();
+    };
+
+    /** 보유 종목 모달 열기 / 닫기 */
+    window.openStocksModal = function (context = 'manage') {
+        state.stocksReturnContext = context || 'manage';
+        syncPrivacyUI();
+        renderStocksUI();
+        document.getElementById('stocksModal')?.classList.remove('hidden');
+    };
+
+    window.closeStocksModal = function () {
+        document.getElementById('stocksModal')?.classList.add('hidden');
+    };
+
+    /** 통화 필터 및 다중 선택 제어 */
+    window.setStockFilter = function (curr) {
+        state.stockFilterCurr = curr;
+        ['ALL', 'KRW', 'USD'].forEach(key => {
+            const btn = document.getElementById(`stockFilter-${key}`);
+            if (!btn) return;
+            btn.className = key === curr
+                ? 'px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-xs'
+                : 'px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600';
+        });
+        renderStocksList();
+    };
+
+    function getFilteredStocks() {
+        const q = (state.stockSearchQuery || '').trim().toLowerCase();
+        return state.stocks.filter(s => {
+            if (state.stockFilterCurr !== 'ALL' && s.currency !== state.stockFilterCurr) return false;
+            if (!q) return true;
+            return (s.name || '').toLowerCase().includes(q) || (s.memo || '').toLowerCase().includes(q);
+        });
+    }
+
+    window.toggleStockSelection = function (stockId) {
+        if (state.selectedStockIds.includes(stockId)) {
+            state.selectedStockIds = state.selectedStockIds.filter(id => id !== stockId);
+        } else {
+            state.selectedStockIds = [...state.selectedStockIds, stockId];
+        }
+        updateStockMultiSelectionBar();
+    };
+
+    window.selectAllVisibleStocks = function () {
+        const visibleIds = getFilteredStocks().map(s => s.id);
+        state.selectedStockIds = Array.from(new Set([...state.selectedStockIds, ...visibleIds]));
+        renderStocksList();
+    };
+
+    window.clearSelectedStocks = function () {
+        state.selectedStockIds = [];
+        renderStocksList();
+    };
+
+    function updateStockMultiSelectionBar() {
+        const countEl = document.getElementById('selectedStockCountText');
+        const btnLoad = document.getElementById('btnLoadSelectedStocks');
+        const validSet = new Set(state.stocks.map(s => s.id));
+        state.selectedStockIds = state.selectedStockIds.filter(id => validSet.has(id));
+        const cnt = state.selectedStockIds.length;
+        if (countEl) countEl.textContent = `${cnt}개 선택됨`;
+        if (btnLoad) btnLoad.disabled = cnt === 0;
+    }
+
+    /** 포트폴리오 요약 바 렌더링 */
+    function renderPortfolioSummary() {
+        const el = document.getElementById('stocksPortfolioSummary');
+        if (!el) return;
+        if (state.stocks.length === 0) {
+            el.innerHTML = '<div class="text-xs text-slate-300">아직 등록된 종목이 없습니다. 아래에서 보유 종목을 등록하면 총 투자 원금과 손익·목표 수익을 한눈에 요약해 드립니다.</div>';
+            return;
+        }
+
+        const groups = ['KRW', 'USD'].map(curr => {
+            const list = state.stocks.filter(s => (s.currency || 'KRW') === curr);
+            if (list.length === 0) return null;
+            const totalCost = list.reduce((sum, s) => sum + (s.buyPrice * s.shares), 0);
+            const curKnown = list.filter(s => s.curPrice > 0);
+            const curKnownCost = curKnown.reduce((sum, s) => sum + (s.buyPrice * s.shares), 0);
+            const curKnownVal = curKnown.reduce((sum, s) => sum + (s.curPrice * s.shares), 0);
+            const curPnl = curKnownVal - curKnownCost;
+            const curPct = curKnownCost > 0 ? (curPnl / curKnownCost) * 100 : null;
+            const targetKnown = list.filter(s => s.targetPrice > 0);
+            const targetProfit = targetKnown.reduce((sum, s) => sum + ((s.targetPrice - s.buyPrice) * s.shares), 0);
+
+            const curBadge = curPct !== null
+                ? `<span class="font-bold ${curPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${curPct >= 0 ? '+' : ''}${curPct.toFixed(1)}% (${curPnl >= 0 ? '+' : '-'}${escapeHTML(formatMoney(Math.abs(curPnl), curr))})</span>`
+                : '<span class="text-slate-400">현재가 미입력</span>';
+            const tgtBadge = targetKnown.length > 0
+                ? `<span class="font-bold text-amber-300">${targetProfit >= 0 ? '+' : '-'}${escapeHTML(formatMoney(Math.abs(targetProfit), curr))}</span>`
+                : '<span class="text-slate-400">목표가 미입력</span>';
+
+            return `
+                <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-800/80 rounded-xl px-3.5 py-2 border border-slate-700/80">
+                    <div class="flex items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[11px] font-extrabold">${curr} (${list.length}종목)</span>
+                        <span class="text-xs text-slate-300">총 원금 <strong class="text-white">${escapeHTML(formatMoney(totalCost, curr))}</strong></span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-4 text-[11px]">
+                        <span>현재 평가손익: ${curBadge}</span>
+                        <span>목표 도달 시 예상 수익: ${tgtBadge}</span>
+                    </div>
+                </div>
+            `;
+        }).filter(Boolean);
+
+        el.innerHTML = `<div class="space-y-2">${groups.join('')}</div>`;
+    }
+
+    /** 보유 종목 카드 리스트 렌더링 */
+    function renderStocksList() {
+        const container = document.getElementById('stocksListContainer');
+        if (!container) return;
+
+        updateStockMultiSelectionBar();
+        const filtered = getFilteredStocks();
+
+        if (filtered.length === 0) {
+            container.innerHTML = `
+                <div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
+                    ${state.stocks.length === 0 ? '저장된 보유 종목이 없습니다. 왼쪽 폼에서 첫 종목을 저장해 보세요.' : '조건에 맞는 종목이 없습니다.'}
+                </div>`;
+            return;
+        }
+
+        container.innerHTML = filtered.map(item => {
+            const curr = item.currency || 'KRW';
+            const cost = item.buyPrice * item.shares;
+            const isChecked = state.selectedStockIds.includes(item.id);
+            let curBadge = '';
+            if (item.curPrice > 0) {
+                const pnlPct = ((item.curPrice - item.buyPrice) / item.buyPrice) * 100;
+                const recoverPct = item.curPrice < item.buyPrice ? ((item.buyPrice - item.curPrice) / item.curPrice) * 100 : 0;
+                curBadge = pnlPct < 0
+                    ? `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">${pnlPct.toFixed(1)}% · 본전 +${recoverPct.toFixed(1)}%</span>`
+                    : `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">+${pnlPct.toFixed(1)}% 수익 중</span>`;
+            }
+            let targetBadge = '';
+            if (item.targetPrice > 0) {
+                const tgtPct = ((item.targetPrice - item.buyPrice) / item.buyPrice) * 100;
+                targetBadge = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">목표 ${tgtPct >= 0 ? '+' : ''}${tgtPct.toFixed(1)}%</span>`;
+            }
+
+            return `
+                <div class="rounded-2xl border ${isChecked ? 'border-indigo-400 bg-indigo-50/30' : 'border-slate-200 bg-white'} p-3.5 shadow-xs space-y-2.5 transition-colors">
+                    <div class="flex items-start justify-between gap-2">
+                        <label class="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
+                            <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="window.toggleStockSelection('${escapeHTML(item.id)}')"
+                                class="mt-1 w-4 h-4 accent-indigo-600 rounded cursor-pointer shrink-0">
+                            <div class="min-w-0">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="text-sm font-extrabold text-slate-900">${escapeHTML(item.name)}</span>
+                                    <span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">${curr}</span>
+                                    ${curBadge}
+                                    ${targetBadge}
+                                </div>
+                                <div class="text-xs text-slate-600 mt-0.5">
+                                    원금 <strong class="text-slate-900">${escapeHTML(formatMoney(cost, curr))}</strong>
+                                    <span class="text-slate-400 mx-1">·</span>
+                                    <span>${escapeHTML(formatUnitPrice(item.buyPrice, curr))} × ${escapeHTML(formatSharesText(item.shares, 4))}</span>
+                                </div>
+                                ${item.memo ? `<div class="text-[11px] text-slate-400 mt-0.5 truncate">${escapeHTML(item.memo)}</div>` : ''}
+                            </div>
+                        </label>
+                        <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" onclick="window.editStockItem('${escapeHTML(item.id)}')"
+                                class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700">수정</button>
+                            <button type="button" onclick="window.deleteStockItem('${escapeHTML(item.id)}')"
+                                class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-[11px] font-bold text-rose-700">삭제</button>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
+                        <span class="text-[10px] text-slate-400">최근 수정: ${escapeHTML(item.updatedAt || '-')}</span>
+                        <div class="flex flex-wrap gap-1.5">
+                            <button type="button" onclick="window.loadStockToSimulator('${escapeHTML(item.id)}')"
+                                class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold transition-colors">손실복구 불러오기</button>
+                            <button type="button" onclick="window.loadStockToProfit('${escapeHTML(item.id)}')"
+                                class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold transition-colors">목표수익 불러오기</button>
+                            <button type="button" onclick="window.loadStockToLab('${escapeHTML(item.id)}', 'dca')"
+                                class="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 text-[11px] font-bold transition-colors">물타기</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    /** 메인·목표수익 탭 상단 빠른 선택 칩 바 및 배지 동기화 */
+    function renderQuickStockBars() {
+        const hBadge = document.getElementById('headerStockCountBadge');
+        const mBadge = document.getElementById('stocksModalCountBadge');
+        if (hBadge) hBadge.textContent = String(state.stocks.length);
+        if (mBadge) mBadge.textContent = `${state.stocks.length}개`;
+
+        const simChips = document.getElementById('simStockQuickChips');
+        const profitChips = document.getElementById('profitStockQuickChips');
+
+        if (state.stocks.length === 0) {
+            const emptyHtml = '<span class="text-[11px] text-slate-500">아직 저장된 종목이 없습니다. 값을 입력하고 <strong>+ 현재 값 저장</strong>을 눌러 두면 다음부터 클릭 한 번으로 불러옵니다.</span>';
+            if (simChips) simChips.innerHTML = emptyHtml;
+            if (profitChips) profitChips.innerHTML = emptyHtml;
+            return;
+        }
+
+        if (simChips) {
+            simChips.innerHTML = state.stocks.map(s => {
+                const costText = formatMoney(s.buyPrice * s.shares, s.currency);
+                return `<button type="button" onclick="window.loadStockToSimulator('${escapeHTML(s.id)}')"
+                    class="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-slate-800 shadow-2xs transition-colors">
+                    ${escapeHTML(s.name)} <span class="text-amber-700 font-semibold">(${escapeHTML(costText)})</span>
+                </button>`;
+            }).join('');
+        }
+
+        if (profitChips) {
+            profitChips.innerHTML = state.stocks.map(s => {
+                const tgtText = s.targetPrice > 0 ? ` → ${formatUnitPrice(s.targetPrice, s.currency)}` : '';
+                return `<button type="button" onclick="window.loadStockToProfit('${escapeHTML(s.id)}')"
+                    class="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-200 text-[11px] font-bold text-slate-800 shadow-2xs transition-colors">
+                    ${escapeHTML(s.name)} <span class="text-emerald-700 font-semibold">(${escapeHTML(formatUnitPrice(s.buyPrice, s.currency))}${escapeHTML(tgtText)})</span>
+                </button>`;
+            }).join('');
+        }
+    }
+
+    /** 보유 종목 금고 UI 전체(요약 + 리스트 + 빠른 바 + 배지)를 한 번에 갱신합니다. */
+    function renderStocksUI() {
+        renderPortfolioSummary();
+        renderStocksList();
+        renderQuickStockBars();
+    }
+
+    /** 단일 또는 복수 보유 종목을 손실복구 STEP 1에 반영합니다. */
+    function applyStocksToSimulator(selectedList) {
+        if (!selectedList || selectedList.length === 0) return;
+        const primaryCurr = selectedList[0].currency || 'KRW';
+        const sameCurr = selectedList.filter(s => (s.currency || 'KRW') === primaryCurr);
+        if (sameCurr.length < selectedList.length) {
+            alert(`통화가 다른 종목이 섞여 있어 ${primaryCurr} 종목(${sameCurr.length}개)만 합산 불러오기 됩니다.`);
+        }
+
+        if (state.currency !== primaryCurr) {
+            window.setCurrency(primaryCurr);
+        }
+        const payload = buildMultiStockLoadPayload(sameCurr, primaryCurr);
+        if (payload.holdings.length === 0) return;
+
+        state.holdings = payload.holdings;
+        state.nextHoldingId = payload.holdings.length + 1;
+        state.lossPct = payload.hasAnyCurPrice ? Number(payload.lossPct.toFixed(2)) : state.lossPct;
+        state.activeLoadedStockId = sameCurr.length === 1 ? sameCurr[0].id : null;
+
+        renderHoldingsList();
+        window.setCapitalMode('shares');
+        recalcCapitalFromHoldings('stockLoad');
+        window.closeStocksModal();
+        window.switchMainTab('simulator');
+    }
+
+    window.loadStockToSimulator = function (stockId) {
+        const item = state.stocks.find(s => s.id === stockId);
+        if (!item) return;
+        applyStocksToSimulator([item]);
+    };
+
+    window.loadSelectedStocksToSimulator = function () {
+        const list = state.stocks.filter(s => state.selectedStockIds.includes(s.id));
+        if (list.length === 0) {
+            alert('합산해 불러올 종목을 하나 이상 체크해 주세요.');
+            return;
+        }
+        applyStocksToSimulator(list);
+    };
+
+    /** 선택한 종목을 목표 주가 수익 시뮬레이터에 즉시 반영합니다. */
+    window.loadStockToProfit = function (stockId) {
+        const item = state.stocks.find(s => s.id === stockId);
+        if (!item) return;
+        const curr = item.currency || 'KRW';
+        if (state.currency !== curr) {
+            window.setCurrency(curr);
+        }
+        state.activeLoadedStockId = item.id;
+        const fmtP = (v) => {
+            if (!(v > 0)) return '';
+            return curr === 'USD'
+                ? Number(v.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 })
+                : Math.round(v).toLocaleString('ko-KR');
+        };
+        document.getElementById('profitBuyPrice').value = fmtP(item.buyPrice);
+        document.getElementById('profitShares').value = formatCountOrEmpty(item.shares, 4);
+        document.getElementById('profitCurPrice').value = fmtP(item.curPrice);
+        document.getElementById('profitTargetPrice').value = fmtP(item.targetPrice);
+
+        updateProfitSimulator('stockLoad');
+        window.closeStocksModal();
+        window.switchMainTab('profit');
+    };
+
+    /** 선택한 종목을 전략 실험실(평단가 또는 물타기)에 즉시 반영합니다. */
+    window.loadStockToLab = function (stockId, subTab = 'dca') {
+        const item = state.stocks.find(s => s.id === stockId);
+        if (!item) return;
+        const curr = item.currency || 'KRW';
+        if (state.currency !== curr) {
+            window.setCurrency(curr);
+        }
+        state.activeLoadedStockId = item.id;
+        const fmtP = (v) => {
+            if (!(v > 0)) return '';
+            return curr === 'USD'
+                ? Number(v.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 })
+                : Math.round(v).toLocaleString('ko-KR');
+        };
+
+        if (subTab === 'avg') {
+            document.getElementById('avgBuyPrice').value = fmtP(item.buyPrice);
+            document.getElementById('avgShares').value = formatCountOrEmpty(item.shares, 4);
+            document.getElementById('avgCurPrice').value = fmtP(item.curPrice);
+            updateAvgCalculator();
+        } else {
+            document.getElementById('dcaOldPrice').value = fmtP(item.buyPrice);
+            document.getElementById('dcaOldShares').value = formatCountOrEmpty(item.shares, 4);
+            document.getElementById('dcaCurPrice').value = fmtP(item.curPrice);
+            updateDcaCalculator();
+        }
+
+        window.closeStocksModal();
+        window.switchMainTab('lab');
+        window.switchLabSubTab(subTab);
+    };
+
+    /** 현재 손실복구 또는 목표 주가 화면의 입력값을 보유 종목 금고에 저장할 수 있게 폼으로 엽니다. */
+    window.saveCurrentToStock = function (source = 'simulator') {
+        window.resetStockForm();
+        window.setStockFormCurrency(state.currency);
+        const fmtP = (v) => {
+            if (!(v > 0)) return '';
+            return state.currency === 'USD'
+                ? Number(v.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 })
+                : Math.round(v).toLocaleString('ko-KR');
+        };
+
+        if (source === 'profit') {
+            const buyP = Math.max(0, parseCleanNumber(document.getElementById('profitBuyPrice')?.value, 0));
+            const sh = Math.max(0, parseCleanNumber(document.getElementById('profitShares')?.value, 0));
+            const curP = Math.max(0, parseCleanNumber(document.getElementById('profitCurPrice')?.value, 0));
+            const tgtP = Math.max(0, parseCleanNumber(document.getElementById('profitTargetPrice')?.value, 0));
+            document.getElementById('stockBuyPriceInput').value = fmtP(buyP);
+            document.getElementById('stockSharesInput').value = formatCountOrEmpty(sh, 4);
+            document.getElementById('stockCurPriceInput').value = fmtP(curP);
+            document.getElementById('stockTargetPriceInput').value = fmtP(tgtP);
+            window.openStocksModal('profit');
+            document.getElementById('stockNameInput')?.focus();
+            return;
+        }
+
+        const validRows = state.holdings.filter(h => h.unitPrice > 0 && h.shares > 0);
+        if (validRows.length > 1) {
+            if (confirm(`현재 STEP 1에 입력된 ${validRows.length}개 종목을 내 보유 종목 금고에 한 번에 저장할까요?`)) {
+                const nowLabel = new Date().toLocaleDateString('ko-KR');
+                validRows.forEach((h, idx) => {
+                    const estCur = state.lossPct > 0
+                        ? (state.currency === 'USD'
+                            ? Number((h.unitPrice * (1 - state.lossPct / 100)).toFixed(2))
+                            : Math.round(h.unitPrice * (1 - state.lossPct / 100)))
+                        : 0;
+                    state.stocks.unshift({
+                        id: `stk_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+                        name: (h.name || '').trim() || `보유종목 ${idx + 1}`,
+                        currency: state.currency,
+                        buyPrice: h.unitPrice,
+                        shares: h.shares,
+                        curPrice: estCur,
+                        targetPrice: 0,
+                        memo: '',
+                        updatedAt: nowLabel
+                    });
+                });
+                persistVault(true);
+                renderStocksUI();
+                window.openStocksModal('simulator');
+                return;
+            }
+        }
+
+        if (validRows.length >= 1) {
+            const first = validRows[0];
+            document.getElementById('stockNameInput').value = first.name || '';
+            document.getElementById('stockBuyPriceInput').value = fmtP(first.unitPrice);
+            document.getElementById('stockSharesInput').value = formatCountOrEmpty(first.shares, 4);
+            if (state.lossPct > 0) {
+                const estCur = first.unitPrice * (1 - state.lossPct / 100);
+                document.getElementById('stockCurPriceInput').value = fmtP(estCur);
+            }
+        }
+        window.openStocksModal('simulator');
+        document.getElementById('stockNameInput')?.focus();
+    };
+
+    /** 물타기 시뮬레이터에서 계산된 새 평단가·합산 수량을 보유 종목에 반영합니다. */
+    window.applyDcaResultToStock = function () {
+        const oldPrice = Math.max(0, parseCleanNumber(document.getElementById('dcaOldPrice')?.value, 0));
+        const oldShares = Math.max(0, parseCleanNumber(document.getElementById('dcaOldShares')?.value, 0));
+        const curPrice = Math.max(0, parseCleanNumber(document.getElementById('dcaCurPrice')?.value, 0));
+        const rawAddAmount = Math.max(0, parseCleanNumber(document.getElementById('dcaAddAmount')?.value, 0));
+        const rawAddShares = Math.max(0, parseCleanNumber(document.getElementById('dcaAddShares')?.value, 0));
+
+        if (oldPrice <= 0 || oldShares <= 0 || curPrice <= 0) {
+            alert('기존 평단가, 기존 수량, 현재 주가를 먼저 입력해 주세요.');
+            return;
+        }
+        const addAmount = state.dcaMode === 'amount' ? rawAddAmount : rawAddShares * curPrice;
+        const addShares = state.dcaMode === 'amount' ? rawAddAmount / curPrice : rawAddShares;
+        if (addShares <= 0) {
+            alert('추가 매수 금액 또는 수량을 입력해 주세요.');
+            return;
+        }
+        const totalShares = Number((oldShares + addShares).toFixed(4));
+        const rawNewAvg = (oldPrice * oldShares + addAmount) / totalShares;
+        const newAvg = state.currency === 'USD' ? Number(rawNewAvg.toFixed(2)) : Math.round(rawNewAvg);
+
+        const activeStock = state.stocks.find(s => s.id === state.activeLoadedStockId);
+        if (activeStock && confirm(`'${activeStock.name}' 종목의 평단가·수량을 물타기 결과로 즉시 업데이트할까요?`)) {
+            activeStock.buyPrice = newAvg;
+            activeStock.shares = totalShares;
+            activeStock.curPrice = curPrice;
+            activeStock.updatedAt = new Date().toLocaleDateString('ko-KR');
+            persistVault(true);
+            renderStocksUI();
+            alert(`'${activeStock.name}' 정보가 업데이트되었습니다.`);
+            return;
+        }
+
+        window.resetStockForm();
+        window.setStockFormCurrency(state.currency);
+        const fmtP = (v) => state.currency === 'USD'
+            ? Number(v.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 })
+            : Math.round(v).toLocaleString('ko-KR');
+        document.getElementById('stockBuyPriceInput').value = fmtP(newAvg);
+        document.getElementById('stockSharesInput').value = formatCountOrEmpty(totalShares, 4);
+        document.getElementById('stockCurPriceInput').value = fmtP(curPrice);
+        window.openStocksModal('dca');
+        document.getElementById('stockNameInput')?.focus();
+    };
+
     /** 물타기(추가 매수) 결과의 새 평단가와 총 보유 주식 수를 목표 주가 수익 탭으로 전달합니다. */
     window.copyDcaAfterToProfit = function () {
         const oldPrice = Math.max(0, parseCleanNumber(document.getElementById('dcaOldPrice').value, 0));
@@ -2506,17 +3421,59 @@
 
     window.clearAllScenarios = async function () {
         if (state.scenarios.length === 0) return;
-        if (!confirm('저장된 모든 시나리오 암호화 기록을 완전히 삭제할까요?')) return;
+        if (!confirm('저장된 시나리오 목록을 비울까요? (내 보유 종목 금고는 유지됩니다)')) return;
         state.scenarios = [];
-        const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
-        if (macBridge) {
-            macBridge.postMessage({ action: 'clear' });
-        } else if (window.desktopScenarioStore) {
-            await window.desktopScenarioStore.clear();
-        } else {
-            localStorage.removeItem(WEB_CIPHER_KEY);
-        }
+        await persistVault(true);
         renderScenarioTable();
+    };
+
+    /** 금액 숨김(프라이버시) 모드 버튼 · 클래스 상태를 동기화합니다. */
+    function syncPrivacyUI() {
+        const masked = Boolean(state.privacyMode);
+        document.body.classList.toggle('privacy-masked', masked);
+
+        const btn = document.getElementById('btnPrivacyToggle');
+        const label = document.getElementById('labelPrivacyToggle');
+        const eye = document.getElementById('iconPrivacyEye');
+        const modalBtn = document.getElementById('btnModalPrivacyToggle');
+        const modalLabel = document.getElementById('labelModalPrivacyToggle');
+
+        if (btn) {
+            btn.setAttribute('aria-pressed', masked ? 'true' : 'false');
+            btn.className = masked
+                ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-900 text-white text-xs font-bold transition-colors'
+                : 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition-colors';
+        }
+        if (label) label.textContent = masked ? '숨김 중' : '금액 숨김';
+        if (eye) {
+            eye.innerHTML = masked
+                ? '<path d="M2 12C4.5 7.5 8 5.5 12 5.5C16 5.5 19.5 7.5 22 12C19.5 16.5 16 18.5 12 18.5C8 18.5 4.5 16.5 2 12Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M4 4L20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
+                : '<path d="M2 12C4.5 7.5 8 5.5 12 5.5C16 5.5 19.5 7.5 22 12C19.5 16.5 16 18.5 12 18.5C8 18.5 4.5 16.5 2 12Z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.7" stroke="currentColor" stroke-width="1.8"/>';
+        }
+        if (modalBtn) {
+            modalBtn.className = masked
+                ? 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white border border-slate-900 text-xs font-bold transition-colors'
+                : 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors';
+        }
+        if (modalLabel) modalLabel.textContent = masked ? '금액 숨김 중' : '금액 숨김';
+    }
+
+    /** 금액 숨김(프라이버시) 모드를 켜거나 끕니다 (단축키 Alt+H). */
+    window.togglePrivacyMode = function (forceState) {
+        state.privacyMode = typeof forceState === 'boolean' ? forceState : !state.privacyMode;
+        syncPrivacyUI();
+
+        updateSharesSummaryOnly();
+        renderHoldingsList();
+        updateSimulatorUI('privacy');
+        updateProfitSimulator('privacy');
+        updateAvgCalculator();
+        updateDcaCalculator();
+        updateRoadmapCalculator();
+        updateCompareCalculator();
+        renderScenarioTable();
+        if (typeof renderStocksUI === 'function') renderStocksUI();
+        if (state.vaultLoaded) persistVault(true);
     };
 
     // =========================================================================
@@ -2579,7 +3536,8 @@
         }
 
         const val = parseCleanNumber(rawStr, 0);
-        const text = formatReadableInputValue(val, kind);
+        const customCurrency = inputEl.dataset.readableCurrency || null;
+        const text = formatReadableInputValue(val, kind, customCurrency);
         if (text) {
             hintEl.textContent = text;
             hintEl.classList.remove('hidden');
@@ -2658,7 +3616,7 @@
             updateSimulatorUI('fillExample');
         });
 
-        // 원금 초기화 버튼 (깨끗한 1종목 빈 행으로 초기화)
+        // 원금 초기화 버튼 (깨끗한 1종목 빈 행으로 초기화 + 자동 세션 반영)
         document.getElementById('btnResetCapital').addEventListener('click', () => {
             const firstId = state.holdings[0] ? state.holdings[0].id : 1;
             state.holdings = [{ id: firstId, name: '', unitPrice: 0, shares: 0 }];
@@ -2669,6 +3627,7 @@
             renderHoldingsList();
             updateSharesSummaryOnly();
             updateSimulatorUI('reset');
+            if (state.vaultLoaded) persistVault(true);
         });
 
         // 손실률(%) 직접 입력
@@ -2829,6 +3788,29 @@
             });
             document.getElementById('profitTargetSlider').value = 0;
             updateProfitSimulator('reset');
+            if (state.vaultLoaded) persistVault(true);
+        });
+
+        // 보유 종목 검색 실시간 필터링
+        const stockSearchEl = document.getElementById('stockSearchInput');
+        if (stockSearchEl) {
+            stockSearchEl.addEventListener('input', () => {
+                state.stockSearchQuery = stockSearchEl.value || '';
+                renderStocksList();
+            });
+        }
+
+        // 전역 단축키: Alt+H(금액 숨김 토글) · Escape(열린 모달 닫기)
+        document.addEventListener('keydown', (e) => {
+            if (e.altKey && (e.key === 'h' || e.key === 'H')) {
+                e.preventDefault();
+                window.togglePrivacyMode();
+            } else if (e.key === 'Escape') {
+                window.closeStocksModal();
+                window.closeQuickSaveModal();
+                window.closeSecurityModal();
+                window.closeInstallModal();
+            }
         });
     }
 
@@ -2836,6 +3818,8 @@
         renderQuickCapitalButtons();
         renderHoldingsList();
         updateSharesSummaryOnly();
+        window.resetStockForm();
+        renderStocksUI();
         bindEvents();
         updateSimulatorUI('init');
         updateProfitSimulator('init');
