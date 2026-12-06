@@ -10,7 +10,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="손실복구 시뮬레이터"
-VERSION="4.4"
+VERSION="4.5"
 EXECUTABLE_NAME="LossRecoverySimulator"
 APP_BUNDLE="$PROJECT_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -68,6 +68,7 @@ swiftc -O \
     -framework Cocoa \
     -framework WebKit \
     -framework CryptoKit \
+    -framework LocalAuthentication \
     "$PROJECT_DIR/src/main.swift" \
     -o "$BIN_ARM64"
 
@@ -76,6 +77,7 @@ swiftc -O \
     -framework Cocoa \
     -framework WebKit \
     -framework CryptoKit \
+    -framework LocalAuthentication \
     "$PROJECT_DIR/src/main.swift" \
     -o "$BIN_X86_64"
 

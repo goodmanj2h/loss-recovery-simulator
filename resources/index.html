@@ -260,7 +260,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v4.4</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v4.5</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -2431,71 +2431,102 @@
                         </div>
                     </div>
 
-                    <!-- 비로그인 상태: 이메일+비밀번호 / 간편 메일 링크 로그인 -->
-                    <div id="syncCloudLoggedOutBox" class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                            <h4 class="text-sm font-extrabold text-slate-900">1단계 · 본인인증 로그인</h4>
-                            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
-                                <button id="authModePwBtn" type="button" onclick="window.switchCloudAuthMode('password')"
-                                    class="px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap">이메일 · 비밀번호</button>
-                                <button id="authModeOtpBtn" type="button" onclick="window.switchCloudAuthMode('otp')"
-                                    class="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap">간편 메일 링크</button>
-                            </div>
-                        </div>
-
-                        <div>
-                            <label for="syncAuthEmail" class="block text-xs font-bold text-slate-700 mb-1">이메일 주소</label>
-                            <input id="syncAuthEmail" type="text" inputmode="email" placeholder="example@gmail.com"
-                                class="w-full px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
-                        </div>
-
-                        <!-- 기본 권장: 이메일 + 비밀번호 로그인/가입 (Mac · Windows · iPhone 공용) -->
-                        <div id="authPasswordBox" class="space-y-2.5">
-                            <div>
-                                <label for="syncAuthPassword" class="block text-xs font-bold text-slate-700 mb-1">계정 로그인 비밀번호 (6자 이상)</label>
-                                <input id="syncAuthPassword" type="password" placeholder="로그인용 비밀번호"
-                                    class="w-full px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+                    <!-- 비로그인 상태: [빠른 연결] QR·6자리 코드 / [최초 1회] 이메일 로그인 -->
+                    <div id="syncCloudLoggedOutBox" class="space-y-3.5">
+                        <!-- 이미 가입된 기기용 3초 연결 카드 -->
+                        <div class="rounded-2xl bg-gradient-to-br from-indigo-50 via-sky-50 to-emerald-50/70 border border-indigo-200 p-4 space-y-2.5">
+                            <div class="flex items-start justify-between gap-2">
+                                <div>
+                                    <div class="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-900">
+                                        <svg class="w-4 h-4 text-indigo-600 shrink-0" viewBox="0 0 24 24" fill="none">
+                                            <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9"/>
+                                            <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9"/>
+                                            <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9"/>
+                                            <path d="M14 14H17V17H14V14ZM18 14H21V17H18V14ZM14 18H21V21H14V18Z" fill="currentColor"/>
+                                        </svg>
+                                        <span>이미 가입한 기기가 있나요? · 6자리 코드 / QR로 3초 연결</span>
+                                    </div>
+                                    <p class="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                                        PC(맥북) 등 로그인된 기기에서 <strong>[QR·6자리 코드 생성]</strong>을 눌러 나온 QR을 폰 카메라로 찍거나 6자리 숫자를 입력하면 이메일·비밀번호 없이 바로 동기화됩니다.
+                                    </p>
+                                </div>
                             </div>
                             <div class="flex gap-2">
-                                <button type="button" onclick="window.handlePasswordLogin()"
-                                    class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-extrabold text-white shadow-sm">로그인</button>
-                                <button type="button" onclick="window.handlePasswordSignUp()"
-                                    class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 whitespace-nowrap">새 계정 가입</button>
+                                <input id="syncPairClaimCodeInput" type="text" inputmode="numeric" maxlength="6" placeholder="6자리 연결 코드 (예: 482913)"
+                                    class="comma-num-input flex-1 px-3 py-2 text-sm font-black tracking-widest text-center bg-white border border-indigo-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:tracking-normal placeholder:font-semibold">
+                                <button type="button" onclick="window.handleClaimDevicePairing()"
+                                    class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-extrabold text-white shadow-sm whitespace-nowrap transition-colors">
+                                    즉시 연결
+                                </button>
                             </div>
-                            <p class="text-[11px] text-slate-500 leading-relaxed">
-                                처음 이용 시 <strong>새 계정 가입</strong>을 누른 뒤 메일로 오는 <strong>&quot;Confirm email address&quot;</strong> 링크를 1번 누르시면 로그인됩니다. (Mac·iPhone 공용)
-                            </p>
                         </div>
 
-                        <!-- 간편 메일 링크(매직링크) 로그인 (웹·iPhone Safari용) -->
-                        <div id="authOtpBox" class="hidden space-y-2.5">
-                            <button type="button" onclick="window.handleSendEmailOtp()"
-                                class="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-extrabold text-indigo-800 transition-colors">
-                                이메일로 로그인 링크 받기
-                            </button>
-                            <p class="text-[11px] text-slate-500 leading-relaxed">
-                                메일함의 <strong>&quot;Sign in&quot;</strong> 버튼을 누르면 웹 앱으로 자동 복귀해 로그인됩니다. (인증코드 숫자가 포함된 메일인 경우 아래 입력도 가능)
-                            </p>
-                            <div class="flex flex-col sm:flex-row gap-2">
-                                <input id="syncAuthOtpCode" type="text" inputmode="numeric" maxlength="8" placeholder="(선택) 6자리 인증코드 입력"
-                                    class="flex-1 px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
-                                <button type="button" onclick="window.handleVerifyEmailOtp()"
-                                    class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-xs font-extrabold text-white shadow-sm whitespace-nowrap">
-                                    코드 인증
+                        <!-- 최초 1회: 이메일+비밀번호 / 간편 메일 링크 로그인 -->
+                        <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <h4 class="text-sm font-extrabold text-slate-900">최초 1회 · 이메일 로그인 / 가입</h4>
+                                <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+                                    <button id="authModePwBtn" type="button" onclick="window.switchCloudAuthMode('password')"
+                                        class="px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap">이메일 · 비밀번호</button>
+                                    <button id="authModeOtpBtn" type="button" onclick="window.switchCloudAuthMode('otp')"
+                                        class="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap">간편 메일 링크</button>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label for="syncAuthEmail" class="block text-xs font-bold text-slate-700 mb-1">이메일 주소</label>
+                                <input id="syncAuthEmail" type="text" inputmode="email" placeholder="example@gmail.com"
+                                    class="w-full px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+                            </div>
+
+                            <!-- 기본 권장: 이메일 + 비밀번호 로그인/가입 (Mac · Windows · iPhone 공용) -->
+                            <div id="authPasswordBox" class="space-y-2.5">
+                                <div>
+                                    <label for="syncAuthPassword" class="block text-xs font-bold text-slate-700 mb-1">계정 로그인 비밀번호 (6자 이상)</label>
+                                    <input id="syncAuthPassword" type="password" placeholder="로그인용 비밀번호"
+                                        class="w-full px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+                                </div>
+                                <div class="flex gap-2">
+                                    <button type="button" onclick="window.handlePasswordLogin()"
+                                        class="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-extrabold text-white shadow-sm">로그인</button>
+                                    <button type="button" onclick="window.handlePasswordSignUp()"
+                                        class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 whitespace-nowrap">새 계정 가입</button>
+                                </div>
+                                <p class="text-[11px] text-slate-500 leading-relaxed">
+                                    한 번만 로그인하면 암호화 금고에 세션이 유지되며, 이후에는 <strong>Touch ID / Face ID · 6자리 PIN</strong>으로 간편하게 연동됩니다. (최초 가입 시 메일 링크 1회 확인 필요)
+                                </p>
+                            </div>
+
+                            <!-- 간편 메일 링크(매직링크) 로그인 (웹·iPhone Safari용) -->
+                            <div id="authOtpBox" class="hidden space-y-2.5">
+                                <button type="button" onclick="window.handleSendEmailOtp()"
+                                    class="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-extrabold text-indigo-800 transition-colors">
+                                    이메일로 로그인 링크 받기
                                 </button>
+                                <p class="text-[11px] text-slate-500 leading-relaxed">
+                                    메일함의 <strong>&quot;Sign in&quot;</strong> 버튼을 누르면 웹 앱으로 자동 복귀해 로그인됩니다. (인증코드 숫자가 포함된 메일인 경우 아래 입력도 가능)
+                                </p>
+                                <div class="flex flex-col sm:flex-row gap-2">
+                                    <input id="syncAuthOtpCode" type="text" inputmode="numeric" maxlength="8" placeholder="(선택) 6자리 인증코드 입력"
+                                        class="flex-1 px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+                                    <button type="button" onclick="window.handleVerifyEmailOtp()"
+                                        class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-xs font-extrabold text-white shadow-sm whitespace-nowrap">
+                                        코드 인증
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- 로그인 완료 상태: 금고 암호화 비밀번호 입력 & 양방향 동기화 -->
+                    <!-- 로그인 완료 상태: 생체인증·6자리 PIN 간편 잠금 해제 + QR 페어링 + 양방향 동기화 -->
                     <div id="syncCloudLoggedInBox" class="hidden rounded-2xl bg-slate-900 text-white p-4 space-y-3.5 border border-slate-800">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div class="min-w-0">
-                                <div class="text-[11px] text-slate-400">로그인된 계정</div>
+                                <div class="text-[11px] text-slate-400">로그인된 계정 (세션 암호화 보관됨)</div>
                                 <div id="syncLoggedInEmail" class="text-sm font-extrabold text-white truncate">-</div>
                             </div>
                             <div class="flex items-center gap-2 shrink-0">
-                                <span id="syncVaultPassStateBadge" class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-extrabold whitespace-nowrap">비밀번호 입력 필요</span>
+                                <span id="syncVaultPassStateBadge" class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-extrabold whitespace-nowrap">잠금 해제 필요</span>
                                 <button type="button" onclick="window.handleCloudLogout()"
                                     class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-slate-300 whitespace-nowrap">로그아웃</button>
                             </div>
@@ -2505,11 +2536,39 @@
                             아직 동기화를 실행하지 않았습니다.
                         </div>
 
-                        <div class="space-y-1.5">
+                        <!-- 잠금 상태(!unlockedPassphrase) 전용: 1초 간편 잠금 해제 영역 -->
+                        <div id="syncQuickUnlockBox" class="space-y-2.5">
+                            <button id="btnBioUnlockNow" type="button" onclick="window.handleBioUnlockNow()"
+                                class="hidden w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shadow-sm inline-flex items-center justify-center gap-2 transition-colors">
+                                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none">
+                                    <path d="M12 11V14M7.5 10.5C7.5 7.7 9.5 5.5 12 5.5C14.5 5.5 16.5 7.7 16.5 10.5M4.5 11.5C4.5 6.8 7.9 3 12 3C16.1 3 19.5 6.8 19.5 11.5M9.5 16.5C9.5 14.5 10.6 13 12 13C13.4 13 14.5 14.5 14.5 16.5C14.5 18.8 13.4 20.5 12 20.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                                </svg>
+                                <span id="bioUnlockBtnLabel">Touch ID / Face ID로 1초 잠금 해제 &amp; 동기화</span>
+                            </button>
+
+                            <div id="syncPinUnlockWrap" class="hidden rounded-xl bg-slate-800/80 border border-slate-700 p-3 space-y-2">
+                                <div class="text-[11px] font-bold text-slate-200">6자리 간편 PIN으로 빠르게 열기</div>
+                                <div class="flex gap-2">
+                                    <input id="syncPinUnlockInput" type="password" inputmode="numeric" maxlength="6" placeholder="6자리 숫자 입력 시 자동 해제"
+                                        class="flex-1 px-3 py-2 text-sm font-black tracking-widest text-center bg-slate-900 text-white border border-slate-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder:text-slate-500 placeholder:tracking-normal placeholder:font-normal">
+                                    <button type="button" onclick="window.handlePinUnlockNow()"
+                                        class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black whitespace-nowrap">PIN으로 열기</button>
+                                </div>
+                            </div>
+
+                            <div id="syncRawPassToggleRow" class="hidden text-right">
+                                <button type="button" onclick="window.toggleSyncRawPassBox()"
+                                    class="text-[11px] font-semibold text-slate-400 hover:text-slate-200 underline underline-offset-2">
+                                    원본 금고 비밀번호로 직접 열기 ▾
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="syncRawPassWrap" class="space-y-1.5">
                             <label for="syncVaultPassphraseInput" class="block text-xs font-bold text-slate-200">
                                 내 금고 암호화 비밀번호 <span class="text-emerald-400 font-normal">(서버에 절대 전송되지 않음 · PC/폰 동일하게 입력)</span>
                             </label>
-                            <input id="syncVaultPassphraseInput" type="password" placeholder="4자 이상 (예: 나만의 6자리 이상 암호)"
+                            <input id="syncVaultPassphraseInput" type="password" placeholder="4자 이상 (예: 나만의 암호 — 비번 입력 후 아래 버튼 클릭)"
                                 class="w-full px-3 py-2.5 text-sm font-bold bg-slate-800 text-white border border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder:text-slate-500">
                         </div>
 
@@ -2523,8 +2582,65 @@
                                 현재 기기로 덮어쓰기
                             </button>
                         </div>
+
+                        <!-- 잠금 해제 완료(unlockedPassphrase 활성) 전용: 다른 기기 QR 연결 & 간편 잠금 설정 -->
+                        <div id="syncUnlockedActionsBox" class="hidden space-y-3 pt-2 border-t border-slate-800">
+                            <!-- 1) 다른 기기 3초 QR / 6자리 코드 연결 -->
+                            <div class="rounded-xl bg-slate-800/80 border border-indigo-500/40 p-3 space-y-2.5">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <div class="text-xs font-extrabold text-indigo-200">다른 기기(스마트폰 · PC) 3초 연결</div>
+                                        <p class="text-[10px] text-slate-400">이메일·비밀번호 입력 없이 1회용 보안 QR 또는 6자리 코드로 즉시 동기화합니다.</p>
+                                    </div>
+                                    <button type="button" onclick="window.handleCreateDevicePairing()"
+                                        class="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-extrabold whitespace-nowrap transition-colors">
+                                        QR · 6자리 코드 생성
+                                    </button>
+                                </div>
+                                <div id="syncPairOutputBox" class="hidden rounded-xl bg-slate-950/80 border border-slate-700 p-3 space-y-2.5 text-center">
+                                    <div id="syncPairQrSvgWrap" class="inline-block p-2 rounded-xl bg-white"></div>
+                                    <div class="space-y-0.5">
+                                        <div class="text-[10px] text-slate-400">카메라로 QR 스캔 또는 새 기기에 6자리 입력</div>
+                                        <div id="syncPairCodeDisplay" class="text-2xl font-black tracking-[0.2em] text-emerald-400 tabular-nums">000 000</div>
+                                        <div id="syncPairCountdownText" class="text-[11px] font-bold text-amber-300">1회 사용 후 즉시 파기 · 남은 시간 3:00</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 2) 이 기기 간편 잠금 설정 (Touch ID/Face ID + 6자리 PIN) -->
+                            <div class="rounded-xl bg-slate-800/70 border border-slate-700/80 p-3 space-y-2.5">
+                                <div class="text-xs font-extrabold text-slate-200">이 기기 간편 잠금 해제 설정 (다음부터 1초 로그인)</div>
+                                <div id="syncBioSetupRow" class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700/70">
+                                    <div class="flex items-center gap-2">
+                                        <span class="text-[11px] font-bold text-slate-300">생체인증 (Touch ID / Face ID)</span>
+                                        <span id="syncBioSetupStatus" class="px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 text-[10px] font-bold whitespace-nowrap">미설정</span>
+                                    </div>
+                                    <button id="btnToggleBiometric" type="button" onclick="window.handleToggleBiometric()"
+                                        class="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[11px] font-extrabold text-slate-950 whitespace-nowrap">
+                                        생체인증 등록
+                                    </button>
+                                </div>
+                                <div class="space-y-1.5">
+                                    <div class="flex flex-wrap items-center justify-between gap-2">
+                                        <div class="flex items-center gap-2">
+                                            <span class="text-[11px] font-bold text-slate-300">6자리 간편 PIN (전 기기 공용)</span>
+                                            <span id="syncPinSetupStatus" class="px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 text-[10px] font-bold whitespace-nowrap">미설정</span>
+                                        </div>
+                                        <button id="btnClearQuickPin" type="button" onclick="window.handleClearQuickPin()"
+                                            class="hidden px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-[10px] font-bold text-rose-200 whitespace-nowrap">PIN 해제</button>
+                                    </div>
+                                    <div class="flex gap-2">
+                                        <input id="syncPinSetupInput" type="password" inputmode="numeric" maxlength="6" placeholder="새 6자리 숫자 PIN 입력"
+                                            class="flex-1 px-3 py-1.5 text-xs font-bold bg-slate-900 text-white border border-slate-600 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-400 placeholder:text-slate-500">
+                                        <button type="button" onclick="window.handleSaveQuickPin()"
+                                            class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-extrabold whitespace-nowrap">PIN 저장</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <p class="text-[11px] text-slate-300 bg-slate-800/70 border border-slate-700/80 rounded-xl px-3 py-2 leading-relaxed">
-                            <strong class="text-amber-300">PC ↔ 폰 순서:</strong> 종목이 있는 PC(맥북)에서 먼저 같은 계정·같은 금고 비밀번호로 <strong>[지금 양방향 동기화]</strong>를 누른 뒤, 스마트폰에서 다시 누르면 PC 종목이 그대로 동기화됩니다.
+                            <strong class="text-amber-300">PC ↔ 폰 첫 연동 팁:</strong> 한 기기에서 로그인 후 <strong>[QR · 6자리 코드 생성]</strong>을 누르면 다른 기기에서 이메일/비밀번호 없이 3초 만에 똑같이 동기화됩니다.
                         </p>
                     </div>
                 </div>
@@ -2641,7 +2757,8 @@
         </div>
     </nav>
 
-    <!-- 핵심 계산·차트·네이티브 연동 & 클라우드 E2EE 동기화 스크립트 -->
+    <!-- 핵심 계산·차트·네이티브 연동 & 오프라인 QR · 클라우드 E2EE 동기화 스크립트 -->
+    <script src="./vendor/qrcode.js"></script>
     <script src="./app.js"></script>
     <script src="./sync.js"></script>
 </body>

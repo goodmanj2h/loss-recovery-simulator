@@ -1,5 +1,6 @@
 import Cocoa
 import CryptoKit
+import LocalAuthentication
 import WebKit
 
 /// 내 Mac 로컬 디스크에 시나리오 데이터를 Apple CryptoKit(AES-256-GCM)으로
@@ -10,6 +11,7 @@ final class EncryptedScenarioStore {
     private let baseDir: URL
     private let keyFileURL: URL
     private let dataFileURL: URL
+    private let bioFileURL: URL
 
     init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -17,6 +19,7 @@ final class EncryptedScenarioStore {
         self.baseDir = appSupport.appendingPathComponent("LossRecoverySimulator", isDirectory: true)
         self.keyFileURL = baseDir.appendingPathComponent("master.key")
         self.dataFileURL = baseDir.appendingPathComponent("scenarios.enc")
+        self.bioFileURL = baseDir.appendingPathComponent("auth_bio.enc")
     }
 
     /// 저장 디렉토리가 없으면 소유자 전용 권한(0700)으로 생성합니다.
@@ -71,6 +74,39 @@ final class EncryptedScenarioStore {
     /// 저장된 암호화 시나리오 파일을 완전히 삭제합니다.
     func clear() {
         try? FileManager.default.removeItem(at: dataFileURL)
+    }
+
+    /// Touch ID / Mac 인증 보호용 금고 비밀번호를 분리 파일(auth_bio.enc, 0600)에 AES-256-GCM 암호화 저장합니다.
+    func saveBioSecret(_ secret: String) throws {
+        let key = try loadOrCreateKey()
+        let sealedBox = try AES.GCM.seal(Data(secret.utf8), using: key)
+        guard let combined = sealedBox.combined else {
+            throw NSError(domain: "EncryptedScenarioStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "생체인증 암호화 데이터 생성 실패"])
+        }
+        try combined.write(to: bioFileURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bioFileURL.path)
+    }
+
+    /// 생체인증 통과 후 분리 저장된 금고 비밀번호를 복호화해 반환합니다.
+    func loadBioSecret() throws -> String? {
+        if !FileManager.default.fileExists(atPath: bioFileURL.path) {
+            return nil
+        }
+        let key = try loadOrCreateKey()
+        let combined = try Data(contentsOf: bioFileURL)
+        let sealedBox = try AES.GCM.SealedBox(combined: combined)
+        let plain = try AES.GCM.open(sealedBox, using: key)
+        return String(data: plain, encoding: .utf8)
+    }
+
+    /// 생체인증 보호 데이터가 등록되어 있는지 여부를 반환합니다.
+    func hasBioSecret() -> Bool {
+        return FileManager.default.fileExists(atPath: bioFileURL.path)
+    }
+
+    /// 등록된 생체인증 보호 데이터를 안전하게 삭제합니다.
+    func clearBioSecret() {
+        try? FileManager.default.removeItem(at: bioFileURL)
     }
 }
 
@@ -246,8 +282,131 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 NSWorkspace.shared.open(url)
             }
 
+        case "bioStatus":
+            let reqId = body["reqId"] as? String ?? ""
+            handleNativeBioStatus(reqId: reqId)
+
+        case "bioSave":
+            let reqId = body["reqId"] as? String ?? ""
+            let secretB64 = body["secretBase64"] as? String ?? ""
+            handleNativeBioSave(reqId: reqId, secretBase64: secretB64)
+
+        case "bioUnlock":
+            let reqId = body["reqId"] as? String ?? ""
+            handleNativeBioUnlock(reqId: reqId)
+
+        case "bioClear":
+            let reqId = body["reqId"] as? String ?? ""
+            scenarioStore.clearBioSecret()
+            sendBioResult(["reqId": reqId, "ok": true, "enrolled": false])
+
         default:
             break
+        }
+    }
+
+    // MARK: - Touch ID / Mac 기기 생체인증 브리지
+
+    private func sendBioResult(_ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonStr = String(data: data, encoding: .utf8) else {
+            return
+        }
+        webView?.evaluateJavaScript("window.__onNativeBioResult && window.__onNativeBioResult(\(jsonStr))")
+    }
+
+    private func detectBioAvailability() -> (available: Bool, label: String) {
+        let bioCtx = LAContext()
+        var bioErr: NSError?
+        if bioCtx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &bioErr) {
+            switch bioCtx.biometryType {
+            case .touchID:
+                return (true, "Touch ID")
+            case .faceID:
+                return (true, "Face ID")
+            default:
+                return (true, "생체인증")
+            }
+        }
+        let ownerCtx = LAContext()
+        var ownerErr: NSError?
+        if ownerCtx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &ownerErr) {
+            return (true, "Mac 기기 인증")
+        }
+        return (false, "미지원")
+    }
+
+    private func handleNativeBioStatus(reqId: String) {
+        let info = detectBioAvailability()
+        let enrolled = scenarioStore.hasBioSecret()
+        sendBioResult([
+            "reqId": reqId,
+            "ok": true,
+            "available": info.available,
+            "biometryLabel": info.label,
+            "enrolled": enrolled
+        ])
+    }
+
+    private func handleNativeBioSave(reqId: String, secretBase64: String) {
+        guard let decoded = Data(base64Encoded: secretBase64),
+              let secret = String(data: decoded, encoding: .utf8),
+              secret.count >= 4 else {
+            sendBioResult(["reqId": reqId, "ok": false, "error": "유효한 금고 비밀번호가 아닙니다."])
+            return
+        }
+        let info = detectBioAvailability()
+        guard info.available else {
+            sendBioResult(["reqId": reqId, "ok": false, "error": "이 Mac에서는 생체인증 또는 기기 암호 인증을 사용할 수 없습니다."])
+            return
+        }
+        let ctx = LAContext()
+        ctx.localizedCancelTitle = "취소"
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "클라우드 금고 간편 잠금 해제(\(info.label))를 등록합니다.") { [weak self] success, evalError in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if !success {
+                    let errMsg = (evalError as NSError?)?.localizedDescription ?? "인증이 취소되었습니다."
+                    self.sendBioResult(["reqId": reqId, "ok": false, "error": errMsg])
+                    return
+                }
+                do {
+                    try self.scenarioStore.saveBioSecret(secret)
+                    self.sendBioResult(["reqId": reqId, "ok": true, "enrolled": true, "biometryLabel": info.label])
+                } catch {
+                    self.sendBioResult(["reqId": reqId, "ok": false, "error": "생체인증 금고 저장에 실패했습니다."])
+                }
+            }
+        }
+    }
+
+    private func handleNativeBioUnlock(reqId: String) {
+        guard scenarioStore.hasBioSecret() else {
+            sendBioResult(["reqId": reqId, "ok": false, "error": "등록된 생체인증 정보가 없습니다."])
+            return
+        }
+        let info = detectBioAvailability()
+        let ctx = LAContext()
+        ctx.localizedCancelTitle = "비밀번호 입력"
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "손실복구 시뮬레이터 클라우드 금고 잠금을 해제합니다.") { [weak self] success, evalError in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if !success {
+                    let errMsg = (evalError as NSError?)?.localizedDescription ?? "생체인증이 취소되었습니다."
+                    self.sendBioResult(["reqId": reqId, "ok": false, "error": errMsg])
+                    return
+                }
+                do {
+                    guard let secret = try self.scenarioStore.loadBioSecret(), !secret.isEmpty else {
+                        self.sendBioResult(["reqId": reqId, "ok": false, "error": "저장된 생체인증 정보를 찾을 수 없습니다."])
+                        return
+                    }
+                    let b64 = Data(secret.utf8).base64EncodedString()
+                    self.sendBioResult(["reqId": reqId, "ok": true, "secretBase64": b64, "biometryLabel": info.label])
+                } catch {
+                    self.sendBioResult(["reqId": reqId, "ok": false, "error": "생체인증 금고 복호화에 실패했습니다."])
+                }
+            }
         }
     }
 

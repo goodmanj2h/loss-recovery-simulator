@@ -23,16 +23,41 @@
     const LS_CFG_KEY = 'lrs_supabase_cfg_v1';
     const LS_SESSION_KEY = 'lrs_supabase_session_v1';
     const LS_LAST_SYNC_KEY = 'lrs_last_sync_meta_v1';
+    const LS_AUTH_STATE_KEY = 'lrs_auth_state_v1';
+    const BIO_KEY_DB = 'lrs_bio_keystore_v1';
+    const BIO_KEY_STORE = 'keys';
+    const BIO_KEY_ID = 'bio_wrap_aes256';
     const TRANSFER_PREFIX = 'LRS1.';
     const KDF_ITERATIONS = 210000;
     const AUTH_REDIRECT_URL = 'https://goodmanj2h.github.io/loss-recovery-simulator/';
 
-    // 금고 암호화 비밀번호는 보안을 위해 디스크에 저장하지 않고 실행 중 메모리에만 유지합니다.
+    // 금고 암호화 비밀번호는 보안을 위해 디스크에 평문 저장하지 않고 실행 중 메모리에만 유지합니다.
     let unlockedPassphrase = '';
     let autoSyncTimer = null;
     let isSyncBusy = false;
     let currentModalTab = 'cloud';
     let currentAuthMode = 'password';
+
+    // 기기 로컬 암호화 금고와 동기화되는 인증/간편잠금 상태 (클라우드 업로드에는 절대 포함되지 않음)
+    let persistedAuthState = {
+        cloudSession: null,
+        lastSyncMeta: null,
+        pinUnlock: null,
+        bioUnlock: null
+    };
+    let pinFailCount = 0;
+    let pinLockedUntil = 0;
+    let rawPassBoxOpen = false;
+    let pairingCountdownTimer = null;
+    let pairingExpiresAtMs = 0;
+    let nativeBioState = {
+        checked: false,
+        available: false,
+        biometryLabel: '',
+        enrolled: false
+    };
+    let webBioAvailable = false;
+    let bioSupportProbePromise = null;
 
     /** 브라우저/Node 공용 Web Crypto API 반환 */
     function getCryptoObj() {
@@ -133,14 +158,79 @@
         } catch (_e) { /* ignore */ }
     }
 
-    /** Supabase Auth 세션 저장 및 조회 */
+    function cloneJsonSafe(obj) {
+        try {
+            return JSON.parse(JSON.stringify(obj));
+        } catch (_e) {
+            return null;
+        }
+    }
+
+    function persistLocalAuthStateToVault() {
+        const snapshot = {
+            cloudSession: persistedAuthState.cloudSession || null,
+            lastSyncMeta: persistedAuthState.lastSyncMeta || null,
+            pinUnlock: persistedAuthState.pinUnlock || null,
+            bioUnlock: persistedAuthState.bioUnlock || null
+        };
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(LS_AUTH_STATE_KEY, JSON.stringify(snapshot));
+            }
+        } catch (_e) { /* ignore */ }
+        if (typeof window !== 'undefined' && typeof window.__saveLocalAuthState === 'function') {
+            window.__saveLocalAuthState(cloneJsonSafe(snapshot));
+        }
+    }
+
+    /** app.js가 기기 로컬 암호화 금고를 복호화한 직후 세션·PIN·생체인증 상태를 복원합니다. */
+    function hydrateLocalAuthState(vaultAuthState) {
+        let restored = (vaultAuthState && typeof vaultAuthState === 'object') ? cloneJsonSafe(vaultAuthState) : null;
+        // 웹/Windows 기존 사용자 호환: localStorage 세션·인증상태가 있으면 마이그레이션
+        if (!restored && typeof localStorage !== 'undefined') {
+            try {
+                const rawState = localStorage.getItem(LS_AUTH_STATE_KEY);
+                if (rawState) {
+                    restored = JSON.parse(rawState);
+                } else {
+                    const legacySessRaw = localStorage.getItem(LS_SESSION_KEY);
+                    const legacyMetaRaw = localStorage.getItem(LS_LAST_SYNC_KEY);
+                    if (legacySessRaw) {
+                        restored = {
+                            cloudSession: JSON.parse(legacySessRaw),
+                            lastSyncMeta: legacyMetaRaw ? JSON.parse(legacyMetaRaw) : null,
+                            pinUnlock: null,
+                            bioUnlock: null
+                        };
+                    }
+                }
+            } catch (_e) { /* ignore */ }
+        }
+        if (restored && typeof restored === 'object') {
+            persistedAuthState = {
+                cloudSession: restored.cloudSession && restored.cloudSession.access_token ? restored.cloudSession : null,
+                lastSyncMeta: restored.lastSyncMeta || null,
+                pinUnlock: restored.pinUnlock || null,
+                bioUnlock: restored.bioUnlock || null
+            };
+        }
+        probeBiometricSupport().then(() => updateSyncUI());
+        updateSyncUI();
+    }
+
+    /** Supabase Auth 세션 저장 및 조회 (로컬 암호화 금고 + localStorage 공용) */
     function getStoredSession() {
+        if (persistedAuthState.cloudSession && persistedAuthState.cloudSession.access_token &&
+            persistedAuthState.cloudSession.user && persistedAuthState.cloudSession.user.id) {
+            return persistedAuthState.cloudSession;
+        }
         try {
             if (typeof localStorage === 'undefined') return null;
             const raw = localStorage.getItem(LS_SESSION_KEY);
             if (!raw) return null;
             const sess = JSON.parse(raw);
             if (!sess || !sess.access_token || !sess.user || !sess.user.id) return null;
+            persistedAuthState.cloudSession = sess;
             return sess;
         } catch (_e) {
             return null;
@@ -150,7 +240,11 @@
     function saveStoredSession(sessionObj) {
         try {
             if (!sessionObj) {
-                localStorage.removeItem(LS_SESSION_KEY);
+                persistedAuthState.cloudSession = null;
+                if (typeof localStorage !== 'undefined') {
+                    localStorage.removeItem(LS_SESSION_KEY);
+                }
+                persistLocalAuthStateToVault();
                 return;
             }
             const expiresIn = Number(sessionObj.expires_in) || 3600;
@@ -166,12 +260,18 @@
                     email: sessionObj.user.email || ''
                 }
             };
-            localStorage.setItem(LS_SESSION_KEY, JSON.stringify(normalized));
+            persistedAuthState.cloudSession = normalized;
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(LS_SESSION_KEY, JSON.stringify(normalized));
+            }
+            persistLocalAuthStateToVault();
         } catch (_e) { /* ignore */ }
     }
 
     function getLastSyncMeta() {
+        if (persistedAuthState.lastSyncMeta) return persistedAuthState.lastSyncMeta;
         try {
+            if (typeof localStorage === 'undefined') return null;
             const raw = localStorage.getItem(LS_LAST_SYNC_KEY);
             return raw ? JSON.parse(raw) : null;
         } catch (_e) {
@@ -180,9 +280,13 @@
     }
 
     function setLastSyncMeta(meta) {
+        persistedAuthState.lastSyncMeta = meta || null;
         try {
-            localStorage.setItem(LS_LAST_SYNC_KEY, JSON.stringify(meta));
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(LS_LAST_SYNC_KEY, JSON.stringify(meta));
+            }
         } catch (_e) { /* ignore */ }
+        persistLocalAuthStateToVault();
     }
 
     /**
@@ -703,6 +807,502 @@
     }
 
     // =========================================================================
+    // 간편 6자리 PIN · 생체인증(Touch ID / Face ID) · 1회용 보안 QR 페어링 엔진
+    // =========================================================================
+
+    function isPinConfigured() {
+        const p = persistedAuthState.pinUnlock;
+        return Boolean(p && p.ciphertext && p.iv && p.salt);
+    }
+
+    function hasMacNativeBioBridge() {
+        return typeof window !== 'undefined' && Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore);
+    }
+
+    function isBioConfigured() {
+        if (hasMacNativeBioBridge()) {
+            return Boolean(nativeBioState.enrolled);
+        }
+        const b = persistedAuthState.bioUnlock;
+        return Boolean(b && b.enabled && b.credId && b.iv && b.ciphertext);
+    }
+
+    function getBioLabel() {
+        if (hasMacNativeBioBridge()) {
+            return nativeBioState.biometryLabel || 'Touch ID';
+        }
+        if (typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
+            return 'Face ID / Touch ID';
+        }
+        return '생체인증';
+    }
+
+    const pendingBioRequests = new Map();
+    let bioReqSeq = 1;
+
+    if (typeof window !== 'undefined') {
+        window.__onNativeBioResult = function (payload) {
+            if (!payload || !payload.reqId) return;
+            const entry = pendingBioRequests.get(payload.reqId);
+            if (!entry) return;
+            pendingBioRequests.delete(payload.reqId);
+            clearTimeout(entry.timer);
+            entry.resolve(payload);
+        };
+    }
+
+    function callNativeBioBridge(action, extra = {}) {
+        return new Promise((resolve, reject) => {
+            if (!hasMacNativeBioBridge()) {
+                reject(new Error('네이티브 생체인증 브리지가 없습니다.'));
+                return;
+            }
+            const reqId = `bio_${Date.now()}_${bioReqSeq++}`;
+            const timer = setTimeout(() => {
+                pendingBioRequests.delete(reqId);
+                reject(new Error('생체인증 응답 시간이 초과되었습니다.'));
+            }, 60000);
+            pendingBioRequests.set(reqId, { resolve, reject, timer });
+            try {
+                window.webkit.messageHandlers.scenarioStore.postMessage(Object.assign({ action, reqId }, extra));
+            } catch (err) {
+                pendingBioRequests.delete(reqId);
+                clearTimeout(timer);
+                reject(err);
+            }
+        });
+    }
+
+    function getOrCreateWebBioKey() {
+        return new Promise((resolve, reject) => {
+            if (typeof indexedDB === 'undefined' || !getCryptoObj()) {
+                reject(new Error('생체인증 보안 키 저장소(IndexedDB)를 사용할 수 없습니다.'));
+                return;
+            }
+            const req = indexedDB.open(BIO_KEY_DB, 1);
+            req.onupgradeneeded = () => {
+                if (!req.result.objectStoreNames.contains(BIO_KEY_STORE)) {
+                    req.result.createObjectStore(BIO_KEY_STORE);
+                }
+            };
+            req.onerror = () => reject(req.error);
+            req.onsuccess = async () => {
+                const db = req.result;
+                try {
+                    const txRead = db.transaction(BIO_KEY_STORE, 'readonly');
+                    const getReq = txRead.objectStore(BIO_KEY_STORE).get(BIO_KEY_ID);
+                    getReq.onsuccess = async () => {
+                        if (getReq.result) {
+                            resolve(getReq.result);
+                            return;
+                        }
+                        try {
+                            const newKey = await getCryptoObj().subtle.generateKey(
+                                { name: 'AES-GCM', length: 256 },
+                                false, // 보안: JS에서 원본 키 바이트 추출 차단
+                                ['encrypt', 'decrypt']
+                            );
+                            const txWrite = db.transaction(BIO_KEY_STORE, 'readwrite');
+                            txWrite.objectStore(BIO_KEY_STORE).put(newKey, BIO_KEY_ID);
+                            txWrite.oncomplete = () => resolve(newKey);
+                            txWrite.onerror = () => reject(txWrite.error);
+                        } catch (e) {
+                            reject(e);
+                        }
+                    };
+                    getReq.onerror = () => reject(getReq.error);
+                } catch (e) {
+                    reject(e);
+                }
+            };
+        });
+    }
+
+    async function probeBiometricSupport() {
+        if (bioSupportProbePromise) return bioSupportProbePromise;
+        bioSupportProbePromise = (async () => {
+            if (hasMacNativeBioBridge()) {
+                try {
+                    const res = await callNativeBioBridge('bioStatus');
+                    nativeBioState = {
+                        checked: true,
+                        available: Boolean(res && res.available),
+                        biometryLabel: (res && res.biometryLabel) || 'Touch ID',
+                        enrolled: Boolean(res && res.enrolled)
+                    };
+                } catch (_e) {
+                    nativeBioState = { checked: true, available: false, biometryLabel: 'Touch ID', enrolled: false };
+                }
+                return;
+            }
+            try {
+                if (typeof window !== 'undefined' &&
+                    window.isSecureContext &&
+                    window.PublicKeyCredential &&
+                    typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+                    webBioAvailable = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+                } else {
+                    webBioAvailable = false;
+                }
+            } catch (_e) {
+                webBioAvailable = false;
+            }
+        })();
+        try {
+            await bioSupportProbePromise;
+        } finally {
+            bioSupportProbePromise = null;
+        }
+    }
+
+    function isBiometricSupportedOnDevice() {
+        if (hasMacNativeBioBridge()) return nativeBioState.available;
+        return webBioAvailable;
+    }
+
+    /** 6자리 숫자 간편 PIN을 설정하고 금고 비밀번호를 PBKDF2 + AES-256-GCM으로 안전하게 래핑 보관합니다. */
+    async function setupQuickPin(rawPin) {
+        const pin = String(rawPin || '').replace(/\s+/g, '');
+        if (!/^\d{6}$/.test(pin)) {
+            throw new Error('간편 PIN은 정확히 6자리 숫자로 입력하세요.');
+        }
+        if (!unlockedPassphrase || unlockedPassphrase.length < 4) {
+            throw new Error('먼저 금고 잠금을 해제한 뒤 간편 PIN을 설정하세요.');
+        }
+        const wrapped = await encryptVaultPayload({ pass: unlockedPassphrase }, `LRS-PIN-V1:${pin}`, KDF_ITERATIONS);
+        persistedAuthState.pinUnlock = {
+            v: 1,
+            ciphertext: wrapped.ciphertext,
+            iv: wrapped.iv,
+            salt: wrapped.salt,
+            iter: wrapped.iter
+        };
+        persistLocalAuthStateToVault();
+        updateSyncUI();
+        return true;
+    }
+
+    /** 6자리 간편 PIN으로 금고를 복호화하고 즉시 클라우드 동기화를 수행합니다 (5회 오류 시 30초 보호). */
+    async function unlockWithQuickPin(rawPin) {
+        const now = Date.now();
+        if (pinLockedUntil > now) {
+            const remainSec = Math.ceil((pinLockedUntil - now) / 1000);
+            throw new Error(`PIN 입력 오류가 5회 누적되어 ${remainSec}초 후 다시 시도할 수 있습니다.`);
+        }
+        const pin = String(rawPin || '').replace(/\s+/g, '');
+        if (!/^\d{6}$/.test(pin)) {
+            throw new Error('6자리 숫자 PIN을 입력하세요.');
+        }
+        if (!isPinConfigured()) {
+            throw new Error('이 기기에 설정된 6자리 PIN이 없습니다.');
+        }
+        try {
+            const plain = await decryptVaultPayload(persistedAuthState.pinUnlock, `LRS-PIN-V1:${pin}`);
+            if (!plain || !plain.pass) {
+                throw new Error('PIN 복호화 데이터가 올바르지 않습니다.');
+            }
+            pinFailCount = 0;
+            pinLockedUntil = 0;
+            unlockedPassphrase = String(plain.pass);
+            return await syncNow(unlockedPassphrase, { uploadOnly: false });
+        } catch (err) {
+            const msg = String(err && err.message ? err.message : '');
+            if (msg.includes('일치하지') || msg.includes('올바르지')) {
+                pinFailCount += 1;
+                if (pinFailCount >= 5) {
+                    pinFailCount = 0;
+                    pinLockedUntil = Date.now() + 30000;
+                    throw new Error('PIN이 5회 연속 틀려 보안을 위해 30초간 잠겼습니다.');
+                }
+                throw new Error(`6자리 PIN이 일치하지 않습니다. (${pinFailCount}/5회 오류)`);
+            }
+            throw err;
+        }
+    }
+
+    function clearQuickPin() {
+        persistedAuthState.pinUnlock = null;
+        persistLocalAuthStateToVault();
+        updateSyncUI();
+    }
+
+    /** Touch ID / Face ID 생체인증을 등록합니다. */
+    async function enableBiometricUnlock() {
+        if (!unlockedPassphrase || unlockedPassphrase.length < 4) {
+            throw new Error('먼저 금고 잠금을 해제한 뒤 생체인증을 등록하세요.');
+        }
+        await probeBiometricSupport();
+        if (!isBiometricSupportedOnDevice()) {
+            throw new Error('현재 브라우저·기기에서는 생체인증(Touch ID / Face ID)을 지원하지 않습니다.');
+        }
+
+        if (hasMacNativeBioBridge()) {
+            const res = await callNativeBioBridge('bioSave', {
+                secretBase64: encodeUtf8Base64(unlockedPassphrase)
+            });
+            if (!res || !res.ok) {
+                throw new Error((res && res.error) || 'Mac 생체인증 등록에 실패했습니다.');
+            }
+            nativeBioState.enrolled = true;
+            if (res.biometryLabel) nativeBioState.biometryLabel = res.biometryLabel;
+            persistedAuthState.bioUnlock = { enabled: true, mode: 'native-mac' };
+            persistLocalAuthStateToVault();
+            updateSyncUI();
+            return nativeBioState.biometryLabel;
+        }
+
+        // 웹 / iPhone Safari PWA: WebAuthn 플랫폼 인증 + IndexedDB 비추출 키
+        const cryptoObj = getCryptoObj();
+        const sess = getStoredSession();
+        const userLabel = (sess && sess.user && sess.user.email) || 'user@loss-recovery.local';
+        const challenge = cryptoObj.getRandomValues(new Uint8Array(32));
+        const userIdBytes = new TextEncoder().encode((sess && sess.user && sess.user.id) || 'lrs-user').slice(0, 64);
+
+        const cred = await navigator.credentials.create({
+            publicKey: {
+                challenge,
+                rp: { name: '손실복구 시뮬레이터' },
+                user: {
+                    id: userIdBytes,
+                    name: userLabel,
+                    displayName: userLabel
+                },
+                pubKeyCredParams: [
+                    { alg: -7, type: 'public-key' },
+                    { alg: -257, type: 'public-key' }
+                ],
+                authenticatorSelection: {
+                    authenticatorAttachment: 'platform',
+                    userVerification: 'required'
+                },
+                timeout: 60000,
+                attestation: 'none'
+            }
+        });
+        if (!cred || !cred.rawId) {
+            throw new Error('생체인증 등록이 취소되었습니다.');
+        }
+
+        const key = await getOrCreateWebBioKey();
+        const iv = cryptoObj.getRandomValues(new Uint8Array(12));
+        const cipherBuf = await cryptoObj.subtle.encrypt(
+            { name: 'AES-GCM', iv },
+            key,
+            new TextEncoder().encode(unlockedPassphrase)
+        );
+        persistedAuthState.bioUnlock = {
+            enabled: true,
+            mode: 'webauthn',
+            credId: bytesToBase64(new Uint8Array(cred.rawId)),
+            iv: bytesToBase64(iv),
+            ciphertext: bytesToBase64(new Uint8Array(cipherBuf))
+        };
+        persistLocalAuthStateToVault();
+        updateSyncUI();
+        return getBioLabel();
+    }
+
+    /** 등록된 생체인증으로 금고를 즉시 잠금 해제하고 양방향 동기화합니다. */
+    async function unlockWithBiometrics() {
+        await probeBiometricSupport();
+        if (hasMacNativeBioBridge()) {
+            const res = await callNativeBioBridge('bioUnlock');
+            if (!res || !res.ok || !res.secretBase64) {
+                throw new Error((res && res.error) || '생체인증 해제에 실패했습니다.');
+            }
+            const secret = decodeUtf8Base64(res.secretBase64);
+            if (!secret || secret.length < 4) {
+                throw new Error('생체인증으로 복호화된 금고 비밀번호가 유효하지 않습니다.');
+            }
+            unlockedPassphrase = secret;
+            return await syncNow(unlockedPassphrase, { uploadOnly: false });
+        }
+
+        const b = persistedAuthState.bioUnlock;
+        if (!b || !b.enabled || !b.credId || !b.iv || !b.ciphertext) {
+            throw new Error('이 기기에 등록된 생체인증 정보가 없습니다.');
+        }
+        const cryptoObj = getCryptoObj();
+        const challenge = cryptoObj.getRandomValues(new Uint8Array(32));
+        const assertion = await navigator.credentials.get({
+            publicKey: {
+                challenge,
+                allowCredentials: [{
+                    id: base64ToBytes(b.credId),
+                    type: 'public-key',
+                    transports: ['internal']
+                }],
+                userVerification: 'required',
+                timeout: 60000
+            }
+        });
+        if (!assertion) {
+            throw new Error('생체인증 확인에 실패했습니다.');
+        }
+        const key = await getOrCreateWebBioKey();
+        const plainBuf = await cryptoObj.subtle.decrypt(
+            { name: 'AES-GCM', iv: base64ToBytes(b.iv) },
+            key,
+            base64ToBytes(b.ciphertext)
+        );
+        const secret = new TextDecoder().decode(plainBuf);
+        if (!secret || secret.length < 4) {
+            throw new Error('생체인증 복호화 데이터가 유효하지 않습니다.');
+        }
+        unlockedPassphrase = secret;
+        return await syncNow(unlockedPassphrase, { uploadOnly: false });
+    }
+
+    async function disableBiometricUnlock() {
+        if (hasMacNativeBioBridge()) {
+            try {
+                await callNativeBioBridge('bioClear');
+            } catch (_e) { /* ignore */ }
+            nativeBioState.enrolled = false;
+        }
+        persistedAuthState.bioUnlock = null;
+        persistLocalAuthStateToVault();
+        updateSyncUI();
+    }
+
+    async function sha256Hex(text) {
+        const cryptoObj = getCryptoObj();
+        if (!cryptoObj) throw new Error('Web Crypto API를 사용할 수 없습니다.');
+        const buf = await cryptoObj.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+        return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function generateSecureSixDigitCode() {
+        const cryptoObj = getCryptoObj();
+        const arr = new Uint32Array(1);
+        const limit = 4294000000;
+        let num = 0;
+        do {
+            cryptoObj.getRandomValues(arr);
+            num = arr[0];
+        } while (num >= limit);
+        return String(num % 1000000).padStart(6, '0');
+    }
+
+    async function callDevicePairEndpoint(bodyPayload, authJwt = '') {
+        const cfg = getSupabaseConfig();
+        if (!cfg) {
+            throw new Error('클라우드 서버 연결 설정을 확인할 수 없습니다.');
+        }
+        const headers = {
+            'apikey': cfg.anonKey,
+            'Content-Type': 'application/json'
+        };
+        if (authJwt) {
+            headers['Authorization'] = `Bearer ${authJwt}`;
+        }
+        const resp = await fetch(`${cfg.url}/functions/v1/device-pair`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(bodyPayload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data || data.ok === false) {
+            throw new Error((data && data.error) || `기기 연결 요청 오류 (${resp.status})`);
+        }
+        return data;
+    }
+
+    /** 1회용 보안 QR 코드 및 6자리 페어링 코드 생성 (기존 기기 세션 유지, 3분 만료) */
+    async function createDevicePairing() {
+        if (!unlockedPassphrase || unlockedPassphrase.length < 4) {
+            throw new Error('먼저 현재 기기에서 금고 잠금을 해제한 뒤 연결 코드를 생성하세요.');
+        }
+        const sess = await ensureValidSession();
+        const prep = await callDevicePairEndpoint({ action: 'prepare' }, sess.access_token);
+        const code6 = generateSecureSixDigitCode();
+        const pairSecret = {
+            email: prep.email || sess.user.email,
+            hashed_token: prep.hashed_token,
+            passphrase: unlockedPassphrase
+        };
+        const encrypted = await encryptVaultPayload(pairSecret, `LRS-PAIR-KEY:${code6}`, KDF_ITERATIONS);
+        const codeHash = await sha256Hex(`LRS-PAIR-ID:${code6}`);
+
+        const stored = await callDevicePairEndpoint({
+            action: 'store',
+            code_hash: codeHash,
+            ciphertext: encrypted.ciphertext,
+            iv: encrypted.iv,
+            salt: encrypted.salt,
+            kdf_iterations: encrypted.iter
+        }, sess.access_token);
+
+        const pairUrl = `${AUTH_REDIRECT_URL}#pair=${code6}`;
+        return {
+            code6,
+            pairUrl,
+            expiresAt: stored.expires_at
+        };
+    }
+
+    /** 6자리 코드(또는 QR 링크 해시)로 새 기기를 3초 만에 안전 연결하고 즉시 동기화합니다. */
+    async function claimDevicePairing(rawCode6) {
+        const code6 = String(rawCode6 || '').replace(/[^0-9]/g, '');
+        if (code6.length !== 6) {
+            throw new Error('6자리 숫자 연결 코드를 입력하세요.');
+        }
+        const codeHash = await sha256Hex(`LRS-PAIR-ID:${code6}`);
+        const claimed = await callDevicePairEndpoint({ action: 'claim', code_hash: codeHash });
+        const secret = await decryptVaultPayload(claimed, `LRS-PAIR-KEY:${code6}`);
+        if (!secret || !secret.hashed_token || !secret.passphrase) {
+            throw new Error('전달받은 연결 데이터가 올바르지 않습니다.');
+        }
+
+        // 새 기기 전용 독립 로그인 세션 발급 (기존 PC 세션 유지)
+        const verifyRes = await supabaseFetch('/auth/v1/verify', {
+            method: 'POST',
+            body: {
+                token_hash: secret.hashed_token,
+                type: 'magiclink'
+            }
+        });
+        saveStoredSession(verifyRes);
+        unlockedPassphrase = String(secret.passphrase);
+        const syncResult = await syncNow(unlockedPassphrase, { uploadOnly: false });
+        return {
+            email: (verifyRes && verifyRes.user && verifyRes.user.email) || secret.email || '',
+            stockCount: syncResult ? syncResult.stockCount : 0,
+            scenarioCount: syncResult ? syncResult.scenarioCount : 0
+        };
+    }
+
+    /** QR 코드 스캔으로 `#pair=123456` URL 해시로 진입 시 자동 연결을 수행하고 주소창 흔적을 즉시 제거합니다. */
+    async function consumePairingHashFromUrl() {
+        if (typeof window === 'undefined' || !window.location || !window.location.hash) return false;
+        const m = window.location.hash.match(/^#pair=(\d{6})$/);
+        if (!m) return false;
+        const code6 = m[1];
+        try {
+            if (window.history && typeof window.history.replaceState === 'function') {
+                window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
+        } catch (_e) { /* ignore */ }
+
+        winRef.openSyncModal('cloud');
+        setModalNotice('QR 코드 확인 중... 기기 연결 및 E2EE 복호화를 진행합니다.', 'info');
+        // 앱 초기 금고 로드 완료 직후 병합되도록 짧게 대기
+        await new Promise(resolve => setTimeout(resolve, 250));
+        try {
+            const res = await claimDevicePairing(code6);
+            setModalNotice(
+                `${res.email || '내 계정'} 즉시 연결 완료! 보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건이 동기화되었습니다. 아래에서 Face ID / Touch ID나 6자리 PIN을 등록해 두면 다음부터 더 빨라집니다.`,
+                'success'
+            );
+            return true;
+        } catch (err) {
+            setModalNotice(`QR 연결 오류: ${err.message} (코드가 만료되었거나 이미 사용되었을 수 있습니다.)`, 'error');
+            return false;
+        }
+    }
+
+
+    // =========================================================================
     // 모달 & UI 상태 제어 (DOM이 존재하는 브라우저/앱 환경 전용)
     // =========================================================================
 
@@ -791,10 +1391,65 @@
                         passStateBadge.textContent = '자동 동기화 활성';
                         passStateBadge.className = 'px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold whitespace-nowrap';
                     } else {
-                        passStateBadge.textContent = '비밀번호 입력 필요';
+                        passStateBadge.textContent = '잠금 해제 필요';
                         passStateBadge.className = 'px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-extrabold whitespace-nowrap';
                     }
                 }
+
+                // 잠금 상태 vs 해제 완료 상태 UI 전환
+                const quickUnlockBox = document.getElementById('syncQuickUnlockBox');
+                const unlockedActionsBox = document.getElementById('syncUnlockedActionsBox');
+                const btnBioUnlock = document.getElementById('btnBioUnlockNow');
+                const bioUnlockLabelEl = document.getElementById('bioUnlockBtnLabel');
+                const pinUnlockWrap = document.getElementById('syncPinUnlockWrap');
+                const rawPassToggleRow = document.getElementById('syncRawPassToggleRow');
+                const rawPassWrap = document.getElementById('syncRawPassWrap');
+                const bioStatusTextEl = document.getElementById('syncBioSetupStatus');
+                const btnToggleBio = document.getElementById('btnToggleBiometric');
+                const bioRowEl = document.getElementById('syncBioSetupRow');
+                const pinStatusTextEl = document.getElementById('syncPinSetupStatus');
+                const btnClearPin = document.getElementById('btnClearQuickPin');
+
+                const hasBio = isBioConfigured() && isBiometricSupportedOnDevice();
+                const hasPin = isPinConfigured();
+                const bioLabel = getBioLabel();
+
+                if (quickUnlockBox) quickUnlockBox.classList.toggle('hidden', Boolean(unlockedPassphrase));
+                if (unlockedActionsBox) unlockedActionsBox.classList.toggle('hidden', !Boolean(unlockedPassphrase));
+
+                if (!unlockedPassphrase) {
+                    if (btnBioUnlock) {
+                        btnBioUnlock.classList.toggle('hidden', !hasBio);
+                        if (bioUnlockLabelEl) bioUnlockLabelEl.textContent = `${bioLabel}로 1초 잠금 해제 & 동기화`;
+                    }
+                    if (pinUnlockWrap) pinUnlockWrap.classList.toggle('hidden', !hasPin);
+                    const hasAnyQuick = hasBio || hasPin;
+                    if (rawPassToggleRow) rawPassToggleRow.classList.toggle('hidden', !hasAnyQuick);
+                    if (rawPassWrap) rawPassWrap.classList.toggle('hidden', hasAnyQuick && !rawPassBoxOpen);
+                } else {
+                    if (rawPassWrap) rawPassWrap.classList.remove('hidden');
+                    if (rawPassToggleRow) rawPassToggleRow.classList.add('hidden');
+                }
+
+                if (bioRowEl) bioRowEl.classList.toggle('hidden', !isBiometricSupportedOnDevice());
+                if (bioStatusTextEl && btnToggleBio) {
+                    const bioEnrolled = isBioConfigured();
+                    bioStatusTextEl.textContent = bioEnrolled ? `${bioLabel} 활성됨` : '미설정';
+                    bioStatusTextEl.className = bioEnrolled
+                        ? 'px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold whitespace-nowrap'
+                        : 'px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 text-[10px] font-bold whitespace-nowrap';
+                    btnToggleBio.textContent = bioEnrolled ? `${bioLabel} 해제` : `${bioLabel} 등록`;
+                    btnToggleBio.className = bioEnrolled
+                        ? 'px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-[11px] font-bold text-rose-200 whitespace-nowrap'
+                        : 'px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[11px] font-extrabold text-slate-950 whitespace-nowrap';
+                }
+                if (pinStatusTextEl) {
+                    pinStatusTextEl.textContent = hasPin ? '6자리 PIN 설정됨' : '미설정';
+                    pinStatusTextEl.className = hasPin
+                        ? 'px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold whitespace-nowrap'
+                        : 'px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 text-[10px] font-bold whitespace-nowrap';
+                }
+                if (btnClearPin) btnClearPin.classList.toggle('hidden', !hasPin);
             } else {
                 loggedOutBox.classList.remove('hidden');
                 loggedInBox.classList.add('hidden');
@@ -858,6 +1513,7 @@
 
         setModalNotice('', 'info');
         winRef.switchSyncModalTab(tab);
+        probeBiometricSupport().then(() => updateSyncUI());
         updateSyncUI();
         modal.classList.remove('hidden');
         if (typeof window !== 'undefined' && typeof window.__notifyModalOpened === 'function') {
@@ -993,9 +1649,141 @@
 
     winRef.handleCloudLogout = function () {
         unlockedPassphrase = '';
+        rawPassBoxOpen = false;
+        if (pairingCountdownTimer) {
+            clearInterval(pairingCountdownTimer);
+            pairingCountdownTimer = null;
+        }
+        const pairBox = document.getElementById('syncPairOutputBox');
+        if (pairBox) pairBox.classList.add('hidden');
         saveStoredSession(null);
         updateSyncUI();
         setModalNotice('안전하게 로그아웃했습니다. 기기에 저장된 로컬 데이터는 유지됩니다.', 'info');
+    };
+
+    winRef.toggleSyncRawPassBox = function () {
+        rawPassBoxOpen = !rawPassBoxOpen;
+        updateSyncUI();
+    };
+
+    winRef.handlePinUnlockNow = async function () {
+        const pinEl = document.getElementById('syncPinUnlockInput');
+        const pin = pinEl?.value || '';
+        setModalNotice('6자리 PIN 검증 및 E2EE 동기화 중입니다...', 'info');
+        try {
+            const res = await unlockWithQuickPin(pin);
+            if (pinEl) pinEl.value = '';
+            setModalNotice(`간편 PIN 잠금 해제 & 동기화 완료! 보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건`, 'success');
+        } catch (err) {
+            if (pinEl) pinEl.value = '';
+            setModalNotice(err.message, 'error');
+        }
+    };
+
+    winRef.handleBioUnlockNow = async function () {
+        setModalNotice(`${getBioLabel()} 본인 확인 중입니다...`, 'info');
+        try {
+            const res = await unlockWithBiometrics();
+            setModalNotice(`${getBioLabel()} 잠금 해제 & 동기화 완료! 보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건`, 'success');
+        } catch (err) {
+            setModalNotice(err.message, 'error');
+        }
+    };
+
+    winRef.handleSaveQuickPin = async function () {
+        const pinEl = document.getElementById('syncPinSetupInput');
+        const pin = pinEl?.value || '';
+        try {
+            await setupQuickPin(pin);
+            if (pinEl) pinEl.value = '';
+            setModalNotice('6자리 간편 PIN이 안전하게 저장되었습니다! 다음부터 6자리 숫자만으로 잠금 해제됩니다.', 'success');
+        } catch (err) {
+            setModalNotice(err.message, 'error');
+        }
+    };
+
+    winRef.handleClearQuickPin = function () {
+        clearQuickPin();
+        setModalNotice('6자리 간편 PIN 설정을 해제했습니다.', 'info');
+    };
+
+    winRef.handleToggleBiometric = async function () {
+        if (isBioConfigured()) {
+            await disableBiometricUnlock();
+            setModalNotice(`${getBioLabel()} 간편 잠금 해제를 해제했습니다.`, 'info');
+            return;
+        }
+        setModalNotice(`${getBioLabel()} 등록을 위해 본인 확인 중입니다...`, 'info');
+        try {
+            const label = await enableBiometricUnlock();
+            setModalNotice(`${label} 간편 잠금 해제가 등록되었습니다! 다음부터 클릭 한 번으로 즉시 동기화됩니다.`, 'success');
+        } catch (err) {
+            setModalNotice(err.message, 'error');
+        }
+    };
+
+    winRef.handleCreateDevicePairing = async function () {
+        const outBox = document.getElementById('syncPairOutputBox');
+        const qrWrap = document.getElementById('syncPairQrSvgWrap');
+        const codeEl = document.getElementById('syncPairCodeDisplay');
+        const countEl = document.getElementById('syncPairCountdownText');
+        setModalNotice('1회용 E2EE 보안 QR · 6자리 연결 코드를 생성 중입니다...', 'info');
+        try {
+            const res = await createDevicePairing();
+            if (codeEl) codeEl.textContent = `${res.code6.slice(0, 3)} ${res.code6.slice(3)}`;
+            if (qrWrap) {
+                if (typeof winRef.qrcode === 'function') {
+                    const qr = winRef.qrcode(0, 'M');
+                    qr.addData(res.pairUrl);
+                    qr.make();
+                    qrWrap.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+                    const svgEl = qrWrap.querySelector('svg');
+                    if (svgEl) {
+                        svgEl.classList.add('w-36', 'h-36', 'mx-auto', 'rounded-lg', 'bg-white');
+                    }
+                } else {
+                    qrWrap.innerHTML = '<div class="text-[11px] text-slate-500">오른쪽 6자리 숫자를 새 기기에 입력하세요.</div>';
+                }
+            }
+            if (outBox) outBox.classList.remove('hidden');
+
+            if (pairingCountdownTimer) clearInterval(pairingCountdownTimer);
+            pairingExpiresAtMs = res.expiresAt ? new Date(res.expiresAt).getTime() : (Date.now() + 180000);
+            const updateCountdown = () => {
+                if (!countEl) return;
+                const diffSec = Math.max(0, Math.ceil((pairingExpiresAtMs - Date.now()) / 1000));
+                if (diffSec <= 0) {
+                    countEl.textContent = '코드가 만료되었습니다. [새 코드 발급]을 눌러 주세요.';
+                    clearInterval(pairingCountdownTimer);
+                    pairingCountdownTimer = null;
+                    return;
+                }
+                const mm = Math.floor(diffSec / 60);
+                const ss = String(diffSec % 60).padStart(2, '0');
+                countEl.textContent = `1회 사용 후 즉시 파기 · 남은 시간 ${mm}:${ss}`;
+            };
+            updateCountdown();
+            pairingCountdownTimer = setInterval(updateCountdown, 1000);
+            setModalNotice('1회용 연결 QR 코드가 생성되었습니다! 스마트폰 카메라로 QR을 스캔하거나 6자리 숫자를 입력하세요.', 'success');
+        } catch (err) {
+            setModalNotice(err.message, 'error');
+        }
+    };
+
+    winRef.handleClaimDevicePairing = async function () {
+        const inputEl = document.getElementById('syncPairClaimCodeInput');
+        const code = inputEl?.value || '';
+        setModalNotice('6자리 연결 코드 복호화 및 계정 동기화 중입니다...', 'info');
+        try {
+            const res = await claimDevicePairing(code);
+            if (inputEl) inputEl.value = '';
+            setModalNotice(
+                `${res.email || '내 계정'} 즉시 연결 완료! 보유 종목 ${res.stockCount}개 · 시나리오 ${res.scenarioCount}건이 동기화되었습니다. 아래에서 생체인증이나 6자리 PIN을 등록하면 더욱 편리합니다.`,
+                'success'
+            );
+        } catch (err) {
+            setModalNotice(err.message, 'error');
+        }
     };
 
     winRef.handleCopyTransferCode = async function () {
@@ -1079,17 +1867,55 @@
         mergeVaultPayloads,
         syncNow,
         onLocalVaultChanged,
+        hydrateLocalAuthState,
+        setupQuickPin,
+        unlockWithQuickPin,
+        clearQuickPin,
+        enableBiometricUnlock,
+        unlockWithBiometrics,
+        disableBiometricUnlock,
+        createDevicePairing,
+        claimDevicePairing,
         exportEncryptedTransferCode,
         importEncryptedTransferData,
         consumeAuthHashFromUrl,
+        consumePairingHashFromUrl,
         updateSyncUI
     };
 
     if (typeof window !== 'undefined') {
         window.CloudSync = CloudSyncAPI;
         document.addEventListener('DOMContentLoaded', () => {
+            probeBiometricSupport().then(() => updateSyncUI());
             updateSyncUI();
             consumeAuthHashFromUrl();
+            consumePairingHashFromUrl();
+
+            // 6자리 PIN 잠금 해제 입력창: 6자리 숫자 완성 시 자동으로 잠금 해제 실행
+            const pinUnlockEl = document.getElementById('syncPinUnlockInput');
+            if (pinUnlockEl) {
+                pinUnlockEl.addEventListener('input', () => {
+                    const digits = pinUnlockEl.value.replace(/[^0-9]/g, '').slice(0, 6);
+                    if (pinUnlockEl.value !== digits) pinUnlockEl.value = digits;
+                    if (digits.length === 6) {
+                        winRef.handlePinUnlockNow();
+                    }
+                });
+            }
+            const pinSetupEl = document.getElementById('syncPinSetupInput');
+            if (pinSetupEl) {
+                pinSetupEl.addEventListener('input', () => {
+                    const digits = pinSetupEl.value.replace(/[^0-9]/g, '').slice(0, 6);
+                    if (pinSetupEl.value !== digits) pinSetupEl.value = digits;
+                });
+            }
+            const pairClaimEl = document.getElementById('syncPairClaimCodeInput');
+            if (pairClaimEl) {
+                pairClaimEl.addEventListener('input', () => {
+                    const digits = pairClaimEl.value.replace(/[^0-9]/g, '').slice(0, 6);
+                    if (pairClaimEl.value !== digits) pairClaimEl.value = digits;
+                });
+            }
         });
     }
 

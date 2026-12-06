@@ -54,7 +54,8 @@
         profitFxSimOpen: false,   // 목표주가 매도 환율 시뮬레이터 펼침 여부
         profitBuyFxRate: 0,       // 목표주가 매수 당시 환율
         profitSellFxRate: 0,      // 목표주가 매도 예상 환율
-        labBuyFxRate: 0           // 전략 실험실(평단가·물타기) 연동 매수 환율
+        labBuyFxRate: 0,          // 전략 실험실(평단가·물타기) 연동 매수 환율
+        localAuthState: null      // 기기 로컬 암호화 금고 전용 클라우드 세션·간편잠금 상태 (클라우드 업로드 제외)
     };
 
     // Chart.js 인스턴스 보관 (업데이트 시 재사용 또는 재생성)
@@ -1891,7 +1892,7 @@
     /** 기존 v1(배열)과 v2(통합 금고 객체) 데이터를 안전하게 파싱·마이그레이션합니다. */
     function parseVaultData(parsed) {
         if (Array.isArray(parsed)) {
-            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom' };
+            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom', localAuthState: null };
         }
         if (parsed && typeof parsed === 'object') {
             const savedFx = Number(parsed.fxRate);
@@ -1905,10 +1906,11 @@
                 fxDate: typeof parsed.fxDate === 'string' ? parsed.fxDate : '',
                 fxSource: typeof parsed.fxSource === 'string' ? parsed.fxSource : 'default',
                 fxProvider: typeof parsed.fxProvider === 'string' ? parsed.fxProvider : '',
-                stockSortMode: validSortModes.includes(parsed.stockSortMode) ? parsed.stockSortMode : 'custom'
+                stockSortMode: validSortModes.includes(parsed.stockSortMode) ? parsed.stockSortMode : 'custom',
+                localAuthState: parsed.localAuthState && typeof parsed.localAuthState === 'object' ? parsed.localAuthState : null
             };
         }
-        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom' };
+        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom', localAuthState: null };
     }
 
     /** 현재 시뮬레이터 + 목표 주가 수익 탭의 입력 스냅샷을 직렬화합니다. */
@@ -2067,7 +2069,12 @@
         state.fxSource = vault.fxSource || 'default';
         state.fxProvider = vault.fxProvider || '';
         state.stockSortMode = vault.stockSortMode || 'custom';
+        state.localAuthState = vault.localAuthState && typeof vault.localAuthState === 'object' ? vault.localAuthState : null;
         state.vaultLoaded = true;
+
+        if (window.CloudSync && typeof window.CloudSync.hydrateLocalAuthState === 'function') {
+            window.CloudSync.hydrateLocalAuthState(state.localAuthState);
+        }
 
         const sortSelectEl = document.getElementById('stockSortSelect');
         if (sortSelectEl) sortSelectEl.value = state.stockSortMode;
@@ -2115,10 +2122,10 @@
     }
 
     /** 현재 앱 상태 전체를 통합 금고 v2 JSON 객체로 조립합니다 (로컬 저장 · 클라우드 동기화 공용). */
-    function buildVaultPayload(includeSession = true) {
+    function buildVaultPayload(includeSession = true, options = {}) {
         const nextSession = includeSession ? buildCurrentSessionSnapshot() : state.lastSession;
         state.lastSession = nextSession;
-        return {
+        const payload = {
             version: 2,
             scenarios: state.scenarios,
             stocks: state.stocks,
@@ -2130,7 +2137,20 @@
             stockSortMode: state.stockSortMode,
             lastSession: nextSession
         };
+        // 로그인 세션과 간편 잠금(PIN·생체인증) 메타데이터는 기기 로컬 암호화 금고에만 보관하고 클라우드 업로드에서는 제외합니다.
+        if (!options.forCloud && state.localAuthState) {
+            payload.localAuthState = state.localAuthState;
+        }
+        return payload;
     }
+
+    /** CloudSync 모듈이 세션·PIN·생체인증 메타데이터를 로컬 암호화 금고에 안전하게 보관하기 위한 저장 콜백 */
+    window.__saveLocalAuthState = function (nextAuthState) {
+        state.localAuthState = (nextAuthState && typeof nextAuthState === 'object') ? nextAuthState : null;
+        if (state.vaultLoaded) {
+            persistVault(false, { skipCloudSync: true });
+        }
+    };
 
     /** 시나리오·보유 종목·프라이버시 설정·최근 세션을 통합 금고 v2 JSON으로 암호화 저장합니다. */
     async function persistVault(includeSession = true, options = {}) {
@@ -2161,9 +2181,9 @@
         }
     }
 
-    /** 클라우드 동기화 및 암호화 백업 내보내기용 금고 스냅샷 반환 */
+    /** 클라우드 동기화 및 암호화 백업 내보내기용 금고 스냅샷 반환 (로컬 인증 메타 제외) */
     window.__exportVaultForSync = function () {
-        return buildVaultPayload(true);
+        return buildVaultPayload(true, { forCloud: true });
     };
 
     /** 현재 사용자가 input/textarea/select를 입력 중인지 확인합니다. */
