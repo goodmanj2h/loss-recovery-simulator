@@ -225,7 +225,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v4.1</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v4.2</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -522,7 +522,7 @@
                                     </div>
                                     <div id="sharesComputedTotal" class="text-base font-black text-indigo-800 text-right shrink-0">0원</div>
                                 </div>
-                                <div id="sharesComputedKrwHint" class="hidden text-[11px] font-bold text-emerald-700 text-right pt-1 border-t border-indigo-200/60"></div>
+                                <div id="sharesComputedKrwHint" class="hidden text-[11px] font-bold text-slate-700 text-right pt-1.5 border-t border-indigo-200/60 space-y-0.5 leading-snug"></div>
                             </div>
                         </div>
 
@@ -544,6 +544,7 @@
                                 <span class="text-slate-500">읽기 쉬운 금액</span>
                                 <span id="capitalReadable" class="font-bold text-indigo-700">0원</span>
                             </div>
+                            <div id="capitalDirectKrwHint" class="hidden rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3 py-2 text-[11px] text-right space-y-0.5 leading-snug"></div>
                         </div>
 
                         <!-- USD 모드 전용: 오늘 환율 자동 반영 + 매입 환율(원화 실질 손익) + 비교 시뮬레이션 -->
@@ -721,6 +722,7 @@
                             <div class="w-full sm:w-auto sm:min-w-[180px] bg-slate-800/80 rounded-xl px-4 py-3 border border-slate-700/80 text-left sm:text-right">
                                 <div id="resRightBoxLabel" class="text-[11px] text-slate-400">복구해야 할 수익 금액</div>
                                 <div id="resRequiredAmount" class="text-xl sm:text-2xl font-black text-emerald-400 mt-0.5 tabular-nums">+3,000만 원</div>
+                                <div id="resRequiredAmountKrw" class="hidden text-[11px] font-bold text-sky-300 mt-0.5 tabular-nums"></div>
                                 <div id="resAsymmetryGap" class="text-[11px] text-rose-300 mt-1">비대칭 격차: +12.86%p 추가 상승 필요</div>
                             </div>
                         </div>
@@ -730,10 +732,12 @@
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
                                 <div id="resRemainingLabel" class="text-[11px] text-slate-400">남은 평가 금액</div>
                                 <div id="resRemaining" class="fluid-metric-num font-extrabold text-white mt-0.5 break-keep">7,000만 원</div>
+                                <div id="resRemainingKrw" class="hidden text-[10px] font-semibold text-sky-300 mt-0.5 leading-snug break-keep"></div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
                                 <div id="resLostLabel" class="text-[11px] text-slate-400">현재 손실 금액</div>
                                 <div id="resLost" class="fluid-metric-num font-extrabold text-rose-400 mt-0.5 break-keep">-3,000만 원</div>
+                                <div id="resLostKrw" class="hidden text-[10px] font-semibold text-sky-300 mt-0.5 leading-snug break-keep"></div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
                                 <div class="text-[11px] text-slate-400">연 10% 복리 복구</div>
@@ -746,7 +750,7 @@
                         </div>
 
                         <!-- USD 선택 시 자동 표시: 원화 체감 환산 요약 줄 -->
-                        <div id="resKrwSummaryLine" class="hidden relative z-10 rounded-xl bg-sky-500/15 border border-sky-400/30 px-3.5 py-2 text-[11px] font-semibold text-sky-200 flex flex-wrap items-center justify-between gap-2"></div>
+                        <div id="resKrwSummaryLine" class="hidden relative z-10 rounded-xl bg-sky-500/15 border border-sky-400/30 px-3.5 py-2.5 text-[11px] font-semibold text-sky-200 space-y-1.5"></div>
 
                         <!-- 원금 잔존 비중 게이지 -->
                         <div class="relative z-10 space-y-1.5">
@@ -915,6 +919,9 @@
                                 </div>
                             </div>
                         </div>
+
+                        <!-- USD 모드 전용: 초기 원금 매입 환율 vs 현재 환율 원화 차이 표시 -->
+                        <div id="profitCostKrwHint" class="hidden rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3 py-2 text-[11px] space-y-0.5 leading-snug"></div>
 
                         <div>
                             <div class="flex items-center justify-between gap-2 mb-1">
@@ -1155,10 +1162,12 @@
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
                                 <div class="text-[11px] text-slate-400">총 매수 원금</div>
                                 <div id="profitSummaryCost" class="fluid-metric-num font-extrabold text-white mt-0.5 break-keep">0원</div>
+                                <div id="profitSummaryCostKrw" class="hidden text-[10px] font-semibold text-sky-300 mt-0.5 leading-snug break-keep"></div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
                                 <div id="profitFinalValLabel" class="text-[11px] text-slate-400">최종 예상 평가금</div>
                                 <div id="profitFinalVal" class="fluid-metric-num font-extrabold text-emerald-300 mt-0.5 break-keep">0원</div>
+                                <div id="profitFinalValKrw" class="hidden text-[10px] font-semibold text-sky-300 mt-0.5 leading-snug break-keep"></div>
                             </div>
                             <div class="bg-slate-800/70 rounded-xl p-3 border border-slate-700/60 min-w-0">
                                 <div class="text-[11px] text-slate-400">예상 세금 · 제비용</div>
@@ -1370,14 +1379,17 @@
                             <div class="bg-slate-800/80 rounded-xl p-3 border border-slate-700 min-w-0">
                                 <div class="text-[11px] text-slate-400">총 매수 원금</div>
                                 <div id="avgTotalCost" class="fluid-metric-num font-extrabold mt-0.5 break-keep">1,700만 원</div>
+                                <div id="avgTotalCostKrw" class="hidden text-[10px] font-semibold text-sky-300 mt-0.5 leading-snug break-keep"></div>
                             </div>
                             <div class="bg-slate-800/80 rounded-xl p-3 border border-slate-700 min-w-0">
                                 <div class="text-[11px] text-slate-400">현재 평가 금액</div>
                                 <div id="avgCurVal" class="fluid-metric-num font-extrabold mt-0.5 break-keep">1,160만 원</div>
+                                <div id="avgCurValKrw" class="hidden text-[10px] font-semibold text-sky-300 mt-0.5 leading-snug break-keep"></div>
                             </div>
                             <div class="bg-slate-800/80 rounded-xl p-3 border border-slate-700 col-span-2 sm:col-span-1 min-w-0">
                                 <div class="text-[11px] text-slate-400">평가 손익 금액</div>
                                 <div id="avgPnlAmount" class="fluid-metric-num font-extrabold text-rose-400 mt-0.5 break-keep">-540만 원</div>
+                                <div id="avgPnlAmountKrw" class="hidden text-[10px] font-semibold text-sky-300 mt-0.5 leading-snug break-keep"></div>
                             </div>
                         </div>
                     </div>
@@ -1504,6 +1516,7 @@
                             <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">물타기 전 (현재)</span>
                             <div class="flex justify-between text-xs"><span class="text-slate-500">평단가</span><strong id="dcaBeforeAvg">10,000원</strong></div>
                             <div class="flex justify-between text-xs"><span class="text-slate-500">총 원금</span><strong id="dcaBeforeCost">1,000만 원</strong></div>
+                            <div id="dcaBeforeCostKrw" class="hidden text-[10px] text-slate-600 text-right leading-snug -mt-1"></div>
                             <div class="flex justify-between text-xs"><span class="text-slate-500">손실률</span><strong id="dcaBeforeLoss" class="text-rose-600">-30.00%</strong></div>
                             <div class="pt-2 border-t border-slate-100 flex justify-between items-baseline">
                                 <span class="text-xs font-bold text-slate-600">복구 필요 상승률</span>
@@ -1519,6 +1532,7 @@
                             <div class="flex justify-between text-xs"><span class="text-slate-400">새 평단가</span><strong id="dcaAfterAvg">0원</strong></div>
                             <div class="flex justify-between text-xs"><span class="text-slate-400">총 보유 수량</span><strong id="dcaAfterShares">0주</strong></div>
                             <div class="flex justify-between text-xs"><span class="text-slate-400">총 원금</span><strong id="dcaAfterCost">0원</strong></div>
+                            <div id="dcaAfterCostKrw" class="hidden text-[10px] text-sky-300 text-right leading-snug -mt-1"></div>
                             <div class="flex justify-between text-xs"><span class="text-slate-400">새 손실률</span><strong id="dcaAfterLoss" class="text-amber-300">-0.00%</strong></div>
                             <div class="pt-2 border-t border-slate-700 flex justify-between items-baseline">
                                 <span class="text-xs font-bold text-slate-300">새 복구 필요 상승률</span>
