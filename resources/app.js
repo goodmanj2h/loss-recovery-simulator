@@ -393,16 +393,22 @@
 
     /**
      * USD 초기 원금의 매입 환율 기준 vs 현재 환율 기준 원화 비교 HTML 조각을 생성합니다.
+     * - 모든 금액·퍼센트·괄호 토큰은 `.fx-chunk`(white-space: nowrap)로 감싸 괄호나 숫자 중간이 끊어지지 않고 의미 경계에서만 줄바꿈됩니다.
      */
     function buildUsdCapitalFxHtml(usdCapital, buyFxRate, curFxRate, options = {}) {
         const {
             theme = 'light',
             curLabel = '현재환율',
             compact = false,
+            layout = null,
+            align = 'left',
             showPromptWhenNoBuyFx = false
         } = options;
+        const resolvedLayout = layout || (compact ? 'inline' : 'stacked');
+        const alignClass = align === 'right' ? ' fx-group-right' : '';
         const bridge = calcUsdCapitalFxBridge(usdCapital, buyFxRate, curFxRate);
         const safeCurLabel = escapeHTML(curLabel);
+        const safeShortCurLabel = escapeHTML(String(curLabel).replace('환율', ''));
 
         const colors = theme === 'dark'
             ? {
@@ -422,9 +428,17 @@
                 flat: 'text-slate-600'
             };
 
+        const curKrwText = escapeHTML(formatPreciseKrw(bridge.krwCurCapital));
+        const curFxText = escapeHTML(formatFxRateLabel(bridge.effectiveCurFx));
+
         if (!bridge.hasBuyFx) {
-            const promptText = showPromptWhenNoBuyFx ? ' · 매입 환율 입력 시 환차 자동 표시' : '';
-            return `<span class="${colors.base}">${safeCurLabel} 원금 <strong class="${colors.strong}">${escapeHTML(formatPreciseKrw(bridge.krwCurCapital))}</strong> <span class="${colors.muted}">(1 USD = ${escapeHTML(formatFxRateLabel(bridge.effectiveCurFx))}${escapeHTML(promptText)})</span></span>`;
+            if (resolvedLayout === 'card') {
+                return `<div class="fx-group${alignClass} ${colors.base}"><span class="fx-chunk">${safeCurLabel}</span><span class="fx-chunk"><strong class="${colors.strong}">${curKrwText}</strong></span></div>`;
+            }
+            const promptHtml = showPromptWhenNoBuyFx
+                ? `<span class="fx-chunk ${colors.muted}">· 매입 환율 입력 시 환차 표시</span>`
+                : '';
+            return `<div class="fx-group${alignClass} ${colors.base}"><span class="fx-chunk">${safeCurLabel} 원금 <strong class="${colors.strong}">${curKrwText}</strong></span><span class="fx-chunk ${colors.muted}">(1 USD = ${curFxText})</span>${promptHtml}</div>`;
         }
 
         const diffSign = bridge.krwFxDiff > 0 ? '+' : (bridge.krwFxDiff < 0 ? '-' : '');
@@ -432,18 +446,41 @@
         const diffColor = bridge.krwFxDiff > 0 ? colors.gain : (bridge.krwFxDiff < 0 ? colors.loss : colors.flat);
         const diffLabel = bridge.krwFxDiff > 0 ? '환차익' : (bridge.krwFxDiff < 0 ? '환차손' : '환율 동일');
         const buyKrwText = escapeHTML(formatPreciseKrw(bridge.krwBuyCapital));
-        const curKrwText = escapeHTML(formatPreciseKrw(bridge.krwCurCapital));
         const diffKrwText = escapeHTML(formatPreciseKrw(Math.abs(bridge.krwFxDiff)));
         const buyFxText = escapeHTML(formatFxRateLabel(bridge.effectiveBuyFx));
-        const curFxText = escapeHTML(formatFxRateLabel(bridge.effectiveCurFx));
+        const pctText = bridge.krwFxDiffPct.toFixed(1);
 
-        if (compact) {
-            return `<span class="${colors.base}">매입 <strong class="${colors.strong}">${buyKrwText}</strong> → ${safeCurLabel} <strong class="${colors.strong}">${curKrwText}</strong> (<strong class="${diffColor}">${diffLabel} ${diffSign}${diffKrwText}, ${pctSign}${bridge.krwFxDiffPct.toFixed(1)}%</strong>)</span>`;
+        if (resolvedLayout === 'card') {
+            return `
+                <div class="fx-stack ${colors.base}">
+                    <div class="fx-group${alignClass}"><span class="fx-chunk">매입 <strong class="${colors.strong}">${buyKrwText}</strong></span></div>
+                    <div class="fx-group${alignClass}"><span class="fx-chunk">→ ${safeShortCurLabel} <strong class="${colors.strong}">${curKrwText}</strong></span></div>
+                    <div class="fx-group${alignClass}"><span class="fx-chunk"><strong class="${diffColor}">${diffLabel} ${diffSign}${diffKrwText}</strong></span><span class="fx-chunk ${diffColor}">(${pctSign}${pctText}%)</span></div>
+                </div>
+            `;
+        }
+
+        if (resolvedLayout === 'inline') {
+            return `
+                <div class="fx-group${alignClass} ${colors.base}">
+                    <span class="fx-chunk">매입 <strong class="${colors.strong}">${buyKrwText}</strong></span>
+                    <span class="fx-chunk">→ ${safeCurLabel} <strong class="${colors.strong}">${curKrwText}</strong></span>
+                    <span class="fx-chunk"><strong class="${diffColor}">${diffLabel} ${diffSign}${diffKrwText}</strong><span class="${diffColor}">(${pctSign}${pctText}%)</span></span>
+                </div>
+            `;
         }
 
         return `
-            <div class="${colors.base}">매입 원금 <strong class="${colors.strong}">${buyKrwText}</strong> <span class="${colors.muted}">(${buyFxText})</span> → ${safeCurLabel} <strong class="${colors.strong}">${curKrwText}</strong> <span class="${colors.muted}">(${curFxText})</span></div>
-            <div class="${colors.base}">환율 차이: <strong class="${diffColor}">${diffSign}${diffKrwText} (${pctSign}${bridge.krwFxDiffPct.toFixed(1)}% · ${diffLabel})</strong></div>
+            <div class="fx-stack ${colors.base}">
+                <div class="fx-group${alignClass}">
+                    <span class="fx-chunk">매입 원금 <strong class="${colors.strong}">${buyKrwText}</strong><span class="${colors.muted}">(${buyFxText})</span></span>
+                    <span class="fx-chunk">→ ${safeCurLabel} <strong class="${colors.strong}">${curKrwText}</strong><span class="${colors.muted}">(${curFxText})</span></span>
+                </div>
+                <div class="fx-group${alignClass}">
+                    <span class="fx-chunk">환율 차이</span>
+                    <span class="fx-chunk"><strong class="${diffColor}">${diffSign}${diffKrwText}</strong><strong class="${diffColor}">(${pctSign}${pctText}% · ${diffLabel})</strong></span>
+                </div>
+            </div>
         `;
     }
 
@@ -881,6 +918,8 @@
                 const curLabel = state.simCurFxRate > 0 ? '비교환율' : '현재환율';
                 directKrwHintEl.innerHTML = buildUsdCapitalFxHtml(res.capital, state.simBuyFxRate, effCurFx, {
                     theme: 'light',
+                    layout: 'stacked',
+                    align: 'right',
                     curLabel,
                     showPromptWhenNoBuyFx: true
                 });
@@ -1184,8 +1223,8 @@
                 if (state.currency === 'USD' && partialCost > 0) {
                     elTotalCostKrw.innerHTML = buildUsdCapitalFxHtml(partialCost, state.labBuyFxRate, getActiveFxRate(), {
                         theme: 'dark',
-                        curLabel: '현재환율',
-                        compact: true
+                        layout: 'card',
+                        curLabel: '현재환율'
                     });
                     elTotalCostKrw.classList.remove('hidden');
                 } else {
@@ -1236,19 +1275,19 @@
             if (elTotalCostKrw) {
                 elTotalCostKrw.innerHTML = buildUsdCapitalFxHtml(totalCost, state.labBuyFxRate, todayFx, {
                     theme: 'dark',
-                    curLabel: '현재환율',
-                    compact: true
+                    layout: 'card',
+                    curLabel: '현재환율'
                 });
                 elTotalCostKrw.classList.remove('hidden');
             }
             if (elCurValKrw) {
-                elCurValKrw.textContent = `현재환율 ${formatPreciseKrw(curValKrw)} (${formatFxRateLabel(todayFx)})`;
+                elCurValKrw.innerHTML = `<span class="fx-chunk">현재환율 ${escapeHTML(formatPreciseKrw(curValKrw))}</span><span class="fx-chunk text-slate-400">(${escapeHTML(formatFxRateLabel(todayFx))})</span>`;
                 elCurValKrw.classList.remove('hidden');
             }
             if (elPnlKrw) {
                 const pnlSign = realKrwPnl >= 0 ? '+' : '-';
-                elPnlKrw.textContent = `원화 실질 ${pnlSign}${formatPreciseKrw(Math.abs(realKrwPnl))} (${realKrwPnl >= 0 ? '+' : ''}${realKrwPct.toFixed(1)}%)`;
-                elPnlKrw.className = `text-[10px] font-semibold mt-0.5 leading-snug break-keep ${realKrwPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`;
+                elPnlKrw.innerHTML = `<span class="fx-chunk">원화 실질 ${pnlSign}${escapeHTML(formatPreciseKrw(Math.abs(realKrwPnl)))}</span><span class="fx-chunk">(${realKrwPnl >= 0 ? '+' : ''}${realKrwPct.toFixed(1)}%)</span>`;
+                elPnlKrw.className = `metric-sub-line text-[10px] font-semibold mt-1 ${realKrwPnl >= 0 ? 'text-emerald-300' : 'text-rose-300'}`;
                 elPnlKrw.classList.remove('hidden');
             }
         } else {
@@ -1315,15 +1354,15 @@
         if (oldPrice > 0 && oldShares > 0) {
             const holdCost = oldPrice * oldShares;
             const usdHoldExtra = state.currency === 'USD'
-                ? `<div class="mt-1 pt-1 border-t border-slate-200/70 text-[10px]">${buildUsdCapitalFxHtml(holdCost, state.labBuyFxRate, todayFx, { theme: 'light', curLabel: '현재환율', compact: true })}</div>`
+                ? `<div class="mt-1 pt-1 border-t border-slate-200/70 text-[10px]">${buildUsdCapitalFxHtml(holdCost, state.labBuyFxRate, todayFx, { theme: 'light', layout: 'inline', curLabel: '현재환율' })}</div>`
                 : '';
             if (curPrice > 0) {
                 const holdVal = curPrice * oldShares;
                 const holdPnlPct = ((holdVal - holdCost) / holdCost) * 100;
                 holdSummaryEl.innerHTML =
-                    `기존 보유 원금 <strong>${formatMoney(holdCost)}</strong> · 현재 평가 <strong>${formatMoney(holdVal)}</strong> (<strong class="${holdPnlPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${holdPnlPct >= 0 ? '+' : ''}${holdPnlPct.toFixed(1)}%</strong>)${usdHoldExtra}`;
+                    `<div class="fx-group"><span class="fx-chunk">기존 보유 원금 <strong>${escapeHTML(formatMoney(holdCost))}</strong></span><span class="fx-chunk text-slate-400">·</span><span class="fx-chunk">현재 평가 <strong>${escapeHTML(formatMoney(holdVal))}</strong><strong class="${holdPnlPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">(${holdPnlPct >= 0 ? '+' : ''}${holdPnlPct.toFixed(1)}%)</strong></span></div>${usdHoldExtra}`;
             } else {
-                holdSummaryEl.innerHTML = `기존 보유 원금 <strong>${formatMoney(holdCost)}</strong> (${oldShares.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}주)${usdHoldExtra}`;
+                holdSummaryEl.innerHTML = `<div class="fx-group"><span class="fx-chunk">기존 보유 원금 <strong>${escapeHTML(formatMoney(holdCost))}</strong></span><span class="fx-chunk">(${oldShares.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}주)</span></div>${usdHoldExtra}`;
             }
         } else {
             holdSummaryEl.textContent = '기존 평단가·수량·현재가를 입력하면 현재 평가 금액과 손실률이 표시됩니다.';
@@ -1384,8 +1423,9 @@
             if (dcaBeforeKrwEl) {
                 dcaBeforeKrwEl.innerHTML = buildUsdCapitalFxHtml(beforeCost, state.labBuyFxRate, todayFx, {
                     theme: 'light',
-                    curLabel: '현재환율',
-                    compact: true
+                    layout: 'inline',
+                    align: 'right',
+                    curLabel: '현재환율'
                 });
                 dcaBeforeKrwEl.classList.remove('hidden');
             }
@@ -1398,8 +1438,9 @@
                     const hasAnyBuyFx = state.labBuyFxRate > 0 && Math.abs(weightedBuyFx - todayFx) >= 0.01;
                     dcaAfterKrwEl.innerHTML = buildUsdCapitalFxHtml(afterCost, hasAnyBuyFx ? weightedBuyFx : 0, todayFx, {
                         theme: 'dark',
-                        curLabel: '현재환율',
-                        compact: true
+                        layout: 'inline',
+                        align: 'right',
+                        curLabel: '현재환율'
                     });
                     dcaAfterKrwEl.classList.remove('hidden');
                 } else {
@@ -2624,6 +2665,8 @@
                 const curLabel = state.simCurFxRate > 0 ? '비교환율' : '현재환율';
                 krwHintEl.innerHTML = buildUsdCapitalFxHtml(total, state.simBuyFxRate, effectiveCurFx, {
                     theme: 'light',
+                    layout: 'stacked',
+                    align: 'right',
                     curLabel,
                     showPromptWhenNoBuyFx: true
                 });
@@ -3100,6 +3143,7 @@
             if (profitCostKrwEl) {
                 profitCostKrwEl.innerHTML = buildUsdCapitalFxHtml(totalCostNow, state.profitBuyFxRate, effectiveSellFx, {
                     theme: 'light',
+                    layout: 'stacked',
                     curLabel: sellFxLabel,
                     showPromptWhenNoBuyFx: true
                 });
@@ -3108,8 +3152,8 @@
             if (profitSummaryCostKrwEl) {
                 profitSummaryCostKrwEl.innerHTML = buildUsdCapitalFxHtml(totalCostNow, state.profitBuyFxRate, effectiveSellFx, {
                     theme: 'dark',
-                    curLabel: sellFxLabel,
-                    compact: true
+                    layout: 'card',
+                    curLabel: sellFxLabel
                 });
                 profitSummaryCostKrwEl.classList.remove('hidden');
             }
@@ -3270,20 +3314,22 @@
         elNetAmt.textContent = `${netSign}${formatMoney(Math.abs(calc.netProfit))}`;
         elNetAmt.className = `fluid-hero-num font-black tracking-tight mt-1 ${calc.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
 
+        const profitExactEl = document.getElementById('profitExactAmount');
         if (state.privacyMode) {
-            document.getElementById('profitExactAmount').textContent = '금액 숨김 모드 활성 중 (비율과 배수만 표시)';
+            profitExactEl.textContent = '금액 숨김 모드 활성 중 (비율과 배수만 표시)';
         } else {
             const exactNetText = state.currency === 'USD'
                 ? `${netSign}$${Math.abs(calc.netProfit).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                 : `${netSign}${Math.round(Math.abs(calc.netProfit)).toLocaleString('ko-KR')}원`;
+            const grossText = `${calc.grossProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(calc.grossProfit))}`;
             if (isCurrentOnlyMode) {
-                document.getElementById('profitExactAmount').textContent = effectiveTaxEnabled
-                    ? `정확한 현재 세후 순손익 ${exactNetText} (세전 ${calc.grossProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(calc.grossProfit))})`
-                    : `정확한 현재 평가 손익 ${exactNetText} (STEP 2 목표 주가 입력 시 예상 수익 자동 전환)`;
+                profitExactEl.innerHTML = effectiveTaxEnabled
+                    ? `<span class="fx-group"><span class="fx-chunk">정확한 현재 세후 순손익 ${escapeHTML(exactNetText)}</span><span class="fx-chunk">(세전 ${escapeHTML(grossText)})</span></span>`
+                    : `<span class="fx-group"><span class="fx-chunk">정확한 현재 평가 손익 ${escapeHTML(exactNetText)}</span><span class="fx-chunk">(STEP 2 목표 주가 입력 시 예상 수익 자동 전환)</span></span>`;
             } else {
-                document.getElementById('profitExactAmount').textContent = effectiveTaxEnabled
-                    ? `정확한 세후 순수익 ${exactNetText} (세전 ${calc.grossProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(calc.grossProfit))})`
-                    : `정확한 예상 수익 ${exactNetText}`;
+                profitExactEl.innerHTML = effectiveTaxEnabled
+                    ? `<span class="fx-group"><span class="fx-chunk">정확한 세후 순수익 ${escapeHTML(exactNetText)}</span><span class="fx-chunk">(세전 ${escapeHTML(grossText)})</span></span>`
+                    : `<span class="fx-group"><span class="fx-chunk">정확한 예상 수익 ${escapeHTML(exactNetText)}</span></span>`;
             }
         }
 
@@ -3301,7 +3347,7 @@
             if (state.currency === 'USD') {
                 const effSellFxForBox = state.profitSellFxRate > 0 ? state.profitSellFxRate : getActiveFxRate();
                 const sellBoxTag = state.profitSellFxRate > 0 ? '매도환율' : '현재환율';
-                profitFinalValKrwEl.textContent = `${sellBoxTag} ${formatPreciseKrw(calc.netFinalVal * effSellFxForBox)}`;
+                profitFinalValKrwEl.innerHTML = `<span class="fx-chunk">${escapeHTML(sellBoxTag)}</span><span class="fx-chunk">${escapeHTML(formatPreciseKrw(calc.netFinalVal * effSellFxForBox))}</span>`;
                 profitFinalValKrwEl.classList.remove('hidden');
             } else {
                 profitFinalValKrwEl.innerHTML = '';
@@ -3727,8 +3773,8 @@
         if (buyPrice > 0 && shares > 0) {
             hintEl.innerHTML = buildUsdCapitalFxHtml(buyPrice * shares, buyFx, todayFx, {
                 theme: 'light',
+                layout: 'inline',
                 curLabel: '현재환율',
-                compact: true,
                 showPromptWhenNoBuyFx: true
             });
             return;
@@ -3739,7 +3785,7 @@
         }
         const fxDiffPct = ((todayFx - buyFx) / buyFx) * 100;
         const diffSign = fxDiffPct >= 0 ? '+' : '';
-        hintEl.textContent = `매입 ${formatFxRateLabel(buyFx)} → 오늘 ${formatFxRateLabel(todayFx)} (환차 ${diffSign}${fxDiffPct.toFixed(1)}%)`;
+        hintEl.innerHTML = `<div class="fx-group"><span class="fx-chunk">매입 ${escapeHTML(formatFxRateLabel(buyFx))}</span><span class="fx-chunk">→ 오늘 ${escapeHTML(formatFxRateLabel(todayFx))}</span><span class="fx-chunk">(환차 ${diffSign}${fxDiffPct.toFixed(1)}%)</span></div>`;
     }
 
     /** 보유 종목 등록 폼 매입 환율 칸에 오늘 환율을 즉시 채웁니다. */
@@ -4323,15 +4369,15 @@
                 const krwValKnown = curKnown.reduce((sum, s) => sum + Math.round(s.curPrice * s.shares * fx), 0);
                 const krwRealPnl = krwValKnown - krwCostKnown;
                 const krwRealPct = krwCostKnown > 0 ? (krwRealPnl / krwCostKnown) * 100 : 0;
-                krwRealBadge = `<span class="whitespace-nowrap">원화 실질(오늘 환율): <strong class="${krwRealPnl >= 0 ? 'text-sky-300' : 'text-rose-400'}">${krwRealPct >= 0 ? '+' : ''}${krwRealPct.toFixed(1)}% (${krwRealPnl >= 0 ? '+' : '-'}${escapeHTML(formatPreciseKrw(Math.abs(krwRealPnl)))})</strong></span>`;
+                krwRealBadge = `<span class="fx-chunk">원화 실질(오늘 환율): <strong class="${krwRealPnl >= 0 ? 'text-sky-300' : 'text-rose-400'}">${krwRealPct >= 0 ? '+' : ''}${krwRealPct.toFixed(1)}%</strong><strong class="${krwRealPnl >= 0 ? 'text-sky-300' : 'text-rose-400'}">(${krwRealPnl >= 0 ? '+' : '-'}${escapeHTML(formatPreciseKrw(Math.abs(krwRealPnl)))})</strong></span>`;
             }
 
             const curBadge = curPct !== null
-                ? `<span class="font-bold ${curPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${curPct >= 0 ? '+' : ''}${curPct.toFixed(1)}% (${curPnl >= 0 ? '+' : '-'}${escapeHTML(formatMoney(Math.abs(curPnl), curr))})</span>`
-                : '<span class="text-slate-400">현재가 미입력</span>';
+                ? `<span class="font-bold ${curPct >= 0 ? 'text-emerald-400' : 'text-rose-400'} whitespace-nowrap">${curPct >= 0 ? '+' : ''}${curPct.toFixed(1)}% (${curPnl >= 0 ? '+' : '-'}${escapeHTML(formatMoney(Math.abs(curPnl), curr))})</span>`
+                : '<span class="text-slate-400 whitespace-nowrap">현재가 미입력</span>';
             const tgtBadge = targetKnown.length > 0
-                ? `<span class="font-bold text-amber-300">${targetProfit >= 0 ? '+' : '-'}${escapeHTML(formatMoney(Math.abs(targetProfit), curr))}</span>`
-                : '<span class="text-slate-400">목표가 미입력</span>';
+                ? `<span class="font-bold text-amber-300 whitespace-nowrap">${targetProfit >= 0 ? '+' : '-'}${escapeHTML(formatMoney(Math.abs(targetProfit), curr))}</span>`
+                : '<span class="text-slate-400 whitespace-nowrap">목표가 미입력</span>';
 
             let usdCostDetailHtml = '';
             if (curr === 'USD') {
@@ -4339,22 +4385,23 @@
                     const diffSign = usdFxDiff > 0 ? '+' : (usdFxDiff < 0 ? '-' : '');
                     const pctSign = usdFxDiffPct > 0 ? '+' : '';
                     const diffCls = usdFxDiff > 0 ? 'text-emerald-300' : (usdFxDiff < 0 ? 'text-rose-300' : 'text-slate-300');
-                    usdCostDetailHtml = ` <span class="text-[11px] text-sky-300">(매입 ${escapeHTML(formatPreciseKrw(krwBuyCostTotal))} → 현재환율 ${escapeHTML(formatPreciseKrw(krwCurCostTotal))} · <strong class="${diffCls}">환차 ${diffSign}${escapeHTML(formatPreciseKrw(Math.abs(usdFxDiff)))}, ${pctSign}${usdFxDiffPct.toFixed(1)}%</strong>)</span>`;
+                    usdCostDetailHtml = `<span class="fx-chunk text-[11px] text-sky-300">(매입 ${escapeHTML(formatPreciseKrw(krwBuyCostTotal))}</span><span class="fx-chunk text-[11px] text-sky-300">→ 현재환율 ${escapeHTML(formatPreciseKrw(krwCurCostTotal))}</span><span class="fx-chunk text-[11px] text-sky-300">· <strong class="${diffCls}">환차 ${diffSign}${escapeHTML(formatPreciseKrw(Math.abs(usdFxDiff)))}</strong><strong class="${diffCls}">(${pctSign}${usdFxDiffPct.toFixed(1)}%)</strong>)</span>`;
                 } else {
-                    usdCostDetailHtml = ` <span class="text-[11px] text-sky-300">(현재환율 ${escapeHTML(formatPreciseKrw(krwCurCostTotal))})</span>`;
+                    usdCostDetailHtml = `<span class="fx-chunk text-[11px] text-sky-300">(현재환율 ${escapeHTML(formatPreciseKrw(krwCurCostTotal))})</span>`;
                 }
             }
 
             return `
                 <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-800/80 rounded-xl px-3.5 py-2 border border-slate-700/80">
-                    <div class="flex flex-wrap items-center gap-2">
+                    <div class="fx-group items-center gap-y-1">
                         <span class="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[11px] font-extrabold whitespace-nowrap shrink-0">${curr} (${list.length}종목)</span>
-                        <span class="text-xs text-slate-300">총 원금 <strong class="text-white">${escapeHTML(formatMoney(totalCost, curr))}</strong>${usdCostDetailHtml}</span>
+                        <span class="fx-chunk text-xs text-slate-300">총 원금 <strong class="text-white">${escapeHTML(formatMoney(totalCost, curr))}</strong></span>
+                        ${usdCostDetailHtml}
                     </div>
-                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                        <span class="whitespace-nowrap">현재 평가손익: ${curBadge}</span>
+                    <div class="fx-group gap-x-3 text-[11px]">
+                        <span class="fx-chunk">현재 평가손익: ${curBadge}</span>
                         ${krwRealBadge}
-                        <span class="whitespace-nowrap">목표 도달 시 예상 수익: ${tgtBadge}</span>
+                        <span class="fx-chunk">목표 도달 시 예상 수익: ${tgtBadge}</span>
                     </div>
                 </div>
             `;
@@ -4377,21 +4424,21 @@
             const curPnl = curKnownVal - curKnownCost;
             const curPct = curKnownCost > 0 ? (curPnl / curKnownCost) * 100 : null;
             const curText = curPct !== null
-                ? `<span class="font-bold ${curPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${curPct >= 0 ? '+' : ''}${curPct.toFixed(1)}% (${curPnl >= 0 ? '+' : '-'}${escapeHTML(formatPreciseKrw(Math.abs(curPnl)))})</span>`
-                : '<span class="text-slate-400">현재가 일부 미입력</span>';
+                ? `<span class="font-bold ${curPct >= 0 ? 'text-emerald-300' : 'text-rose-300'} whitespace-nowrap">${curPct >= 0 ? '+' : ''}${curPct.toFixed(1)}% (${curPnl >= 0 ? '+' : '-'}${escapeHTML(formatPreciseKrw(Math.abs(curPnl)))})</span>`
+                : '<span class="text-slate-400 whitespace-nowrap">현재가 일부 미입력</span>';
             const fxDiffSpan = combinedFxDiff !== 0
-                ? `<span class="whitespace-nowrap">현재환율 원금 <strong class="text-sky-200">${escapeHTML(formatPreciseKrw(combinedCurFxCost))}</strong> (<strong class="${combinedFxDiff > 0 ? 'text-emerald-300' : 'text-rose-300'}">${combinedFxDiff > 0 ? '+' : '-'}${escapeHTML(formatPreciseKrw(Math.abs(combinedFxDiff)))}</strong>)</span>`
+                ? `<span class="fx-chunk">현재환율 원금 <strong class="text-sky-200">${escapeHTML(formatPreciseKrw(combinedCurFxCost))}</strong><strong class="${combinedFxDiff > 0 ? 'text-emerald-300' : 'text-rose-300'}">(${combinedFxDiff > 0 ? '+' : '-'}${escapeHTML(formatPreciseKrw(Math.abs(combinedFxDiff)))})</strong></span>`
                 : '';
             groups.push(`
                 <div class="flex flex-wrap items-center justify-between gap-2 bg-indigo-950/70 rounded-xl px-3.5 py-2 border border-indigo-500/40 text-[11px]">
-                    <div class="flex flex-wrap items-center gap-2">
+                    <div class="fx-group items-center gap-y-1">
                         <span class="px-2 py-0.5 rounded-md bg-indigo-500/30 text-indigo-200 font-extrabold whitespace-nowrap shrink-0">한·미 통합 원화 총합</span>
-                        <span class="text-slate-300 whitespace-nowrap">오늘 ${escapeHTML(formatFxRateLabel(fx))}</span>
+                        <span class="fx-chunk text-slate-300">오늘 ${escapeHTML(formatFxRateLabel(fx))}</span>
                     </div>
-                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span class="whitespace-nowrap">합산 매입원금 <strong class="text-white">${escapeHTML(formatPreciseKrw(combinedCost))}</strong></span>
+                    <div class="fx-group gap-x-3">
+                        <span class="fx-chunk">합산 매입원금 <strong class="text-white">${escapeHTML(formatPreciseKrw(combinedCost))}</strong></span>
                         ${fxDiffSpan}
-                        <span class="whitespace-nowrap">원화 실질 손익: ${curText}</span>
+                        <span class="fx-chunk">원화 실질 손익: ${curText}</span>
                     </div>
                 </div>
             `);
@@ -4429,30 +4476,30 @@
                 const pnlPct = ((item.curPrice - item.buyPrice) / item.buyPrice) * 100;
                 const recoverPct = item.curPrice < item.buyPrice ? ((item.buyPrice - item.curPrice) / item.curPrice) * 100 : 0;
                 curBadge = pnlPct < 0
-                    ? `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">${pnlPct.toFixed(1)}% · 본전 +${recoverPct.toFixed(1)}%</span>`
-                    : `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">+${pnlPct.toFixed(1)}% 수익 중</span>`;
+                    ? `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold whitespace-nowrap">${pnlPct.toFixed(1)}% · 본전 +${recoverPct.toFixed(1)}%</span>`
+                    : `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold whitespace-nowrap">+${pnlPct.toFixed(1)}% 수익 중</span>`;
             }
             let fxBadge = '';
             let krwRealBadge = '';
             if (itemBuyFx > 0) {
-                fxBadge = `<span class="px-1.5 py-0.2 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold">매입 ${escapeHTML(formatFxRateLabel(itemBuyFx))}</span>`;
+                fxBadge = `<span class="px-1.5 py-0.2 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold whitespace-nowrap">매입 ${escapeHTML(formatFxRateLabel(itemBuyFx))}</span>`;
                 if (item.curPrice > 0) {
                     const krwCost = Math.round(cost * itemBuyFx);
                     const krwVal = Math.round(item.curPrice * item.shares * todayFx);
                     const krwPnl = krwVal - krwCost;
                     const krwPct = krwCost > 0 ? (krwPnl / krwCost) * 100 : 0;
                     krwRealBadge = krwPnl >= 0
-                        ? `<span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold">원화 +${krwPct.toFixed(1)}% (+${escapeHTML(formatPreciseKrw(krwPnl))})</span>`
-                        : `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">원화 ${krwPct.toFixed(1)}% (-${escapeHTML(formatPreciseKrw(Math.abs(krwPnl)))})</span>`;
+                        ? `<span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold whitespace-nowrap">원화 +${krwPct.toFixed(1)}% (+${escapeHTML(formatPreciseKrw(krwPnl))})</span>`
+                        : `<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold whitespace-nowrap">원화 ${krwPct.toFixed(1)}% (-${escapeHTML(formatPreciseKrw(Math.abs(krwPnl)))})</span>`;
                 }
             }
             const usdCardKrwLine = curr === 'USD'
-                ? `<div class="text-[11px] mt-0.5 leading-snug">${buildUsdCapitalFxHtml(cost, itemBuyFx, todayFx, { theme: 'light', curLabel: '현재환율', compact: true })}</div>`
+                ? `<div class="text-[11px] mt-1 leading-snug">${buildUsdCapitalFxHtml(cost, itemBuyFx, todayFx, { theme: 'light', layout: 'inline', curLabel: '현재환율' })}</div>`
                 : '';
             let targetBadge = '';
             if (item.targetPrice > 0) {
                 const tgtPct = ((item.targetPrice - item.buyPrice) / item.buyPrice) * 100;
-                targetBadge = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">목표 ${tgtPct >= 0 ? '+' : ''}${tgtPct.toFixed(1)}%</span>`;
+                targetBadge = `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold whitespace-nowrap">목표 ${tgtPct >= 0 ? '+' : ''}${tgtPct.toFixed(1)}%</span>`;
             }
 
             return `
@@ -4480,10 +4527,10 @@
                                         ${krwRealBadge}
                                         ${targetBadge}
                                     </div>
-                                    <div class="text-xs text-slate-600 mt-0.5">
-                                        원금 <strong class="text-slate-900">${escapeHTML(formatMoney(cost, curr))}</strong>
-                                        <span class="text-slate-400 mx-1">·</span>
-                                        <span>${escapeHTML(formatUnitPrice(item.buyPrice, curr))} × ${escapeHTML(formatSharesText(item.shares, 4))}</span>
+                                    <div class="fx-group text-xs text-slate-600 mt-0.5">
+                                        <span class="fx-chunk">원금 <strong class="text-slate-900">${escapeHTML(formatMoney(cost, curr))}</strong></span>
+                                        <span class="fx-chunk text-slate-400">·</span>
+                                        <span class="fx-chunk">${escapeHTML(formatUnitPrice(item.buyPrice, curr))} × ${escapeHTML(formatSharesText(item.shares, 4))}</span>
                                     </div>
                                     ${usdCardKrwLine}
                                     ${item.memo ? `<div class="text-[11px] text-slate-400 mt-0.5 truncate">${escapeHTML(item.memo)}</div>` : ''}
@@ -5526,11 +5573,11 @@
             if (res.capital > 0) {
                 if (liveVal && liveVal.isProfitState) {
                     const pSign = fxAdj.krwNetProfit >= 0 ? '+' : '-';
-                    reqAmtKrwEl.textContent = `원화 실질 ${pSign}${formatPreciseKrw(Math.abs(fxAdj.krwNetProfit))}`;
-                    reqAmtKrwEl.className = `text-[11px] font-bold mt-0.5 tabular-nums ${fxAdj.krwNetProfit >= 0 ? 'text-sky-300' : 'text-rose-300'}`;
+                    reqAmtKrwEl.innerHTML = `<span class="fx-chunk">원화 실질</span><span class="fx-chunk">${pSign}${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.krwNetProfit)))}</span>`;
+                    reqAmtKrwEl.className = `metric-sub-line sm:justify-end text-[11px] font-bold mt-0.5 ${fxAdj.krwNetProfit >= 0 ? 'text-sky-300' : 'text-rose-300'}`;
                 } else {
-                    reqAmtKrwEl.textContent = `원화 복구 +${formatPreciseKrw(fxAdj.krwRequiredAmount)}`;
-                    reqAmtKrwEl.className = 'text-[11px] font-bold text-sky-300 mt-0.5 tabular-nums';
+                    reqAmtKrwEl.innerHTML = `<span class="fx-chunk">원화 복구</span><span class="fx-chunk">+${escapeHTML(formatPreciseKrw(fxAdj.krwRequiredAmount))}</span>`;
+                    reqAmtKrwEl.className = 'metric-sub-line sm:justify-end text-[11px] font-bold text-sky-300 mt-0.5';
                 }
                 reqAmtKrwEl.classList.remove('hidden');
             } else {
@@ -5540,7 +5587,7 @@
         }
         if (remKrwEl) {
             if (res.capital > 0) {
-                remKrwEl.textContent = `원화 ${formatPreciseKrw(fxAdj.krwRemain)} (${curShortTag} ${formatFxRateLabel(fxAdj.effectiveCurFx)})`;
+                remKrwEl.innerHTML = `<span class="fx-chunk">원화 ${escapeHTML(formatPreciseKrw(fxAdj.krwRemain))}</span><span class="fx-chunk text-slate-400">(${curShortTag} ${escapeHTML(formatFxRateLabel(fxAdj.effectiveCurFx))})</span>`;
                 remKrwEl.classList.remove('hidden');
             } else {
                 remKrwEl.innerHTML = '';
@@ -5550,8 +5597,8 @@
         if (lostKrwEl) {
             if (res.capital > 0) {
                 const pnlSign = fxAdj.krwNetProfit >= 0 ? '+' : '-';
-                lostKrwEl.textContent = `원화 ${pnlSign}${formatPreciseKrw(Math.abs(fxAdj.krwNetProfit))} (${fxAdj.krwReturnPct >= 0 ? '+' : ''}${fxAdj.krwReturnPct.toFixed(1)}%)`;
-                lostKrwEl.className = `text-[10px] font-semibold mt-0.5 leading-snug break-keep ${fxAdj.krwNetProfit >= 0 ? 'text-emerald-300' : 'text-rose-300'}`;
+                lostKrwEl.innerHTML = `<span class="fx-chunk">원화 ${pnlSign}${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.krwNetProfit)))}</span><span class="fx-chunk">(${fxAdj.krwReturnPct >= 0 ? '+' : ''}${fxAdj.krwReturnPct.toFixed(1)}%)</span>`;
+                lostKrwEl.className = `metric-sub-line text-[10px] font-semibold mt-1 ${fxAdj.krwNetProfit >= 0 ? 'text-emerald-300' : 'text-rose-300'}`;
                 lostKrwEl.classList.remove('hidden');
             } else {
                 lostKrwEl.innerHTML = '';
@@ -5561,21 +5608,21 @@
 
         if (krwLine) {
             const capitalFxRowHtml = res.capital > 0
-                ? `<div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-sky-400/25">${buildUsdCapitalFxHtml(res.capital, state.simBuyFxRate, fxAdj.effectiveCurFx, { theme: 'dark', curLabel: curFxTag, compact: true })}</div>`
+                ? `<div class="pb-1.5 border-b border-sky-400/25">${buildUsdCapitalFxHtml(res.capital, state.simBuyFxRate, fxAdj.effectiveCurFx, { theme: 'dark', layout: 'inline', curLabel: curFxTag })}</div>`
                 : '';
             const effBuyText = formatFxRateLabel(fxAdj.effectiveBuyFx);
             const effCurText = formatFxRateLabel(fxAdj.effectiveCurFx);
             const hasBuyFx = state.simBuyFxRate > 0;
-            const leftLabel = hasBuyFx
-                ? `원화 실질 (매입 ${escapeHTML(effBuyText)} → ${curShortTag} ${escapeHTML(effCurText)})`
-                : `원화 체감 (1 USD = ${escapeHTML(effCurText)})`;
+            const leftHtml = hasBuyFx
+                ? `<div class="fx-group"><span class="fx-chunk">원화 실질</span><span class="fx-chunk">(매입 ${escapeHTML(effBuyText)} → ${curShortTag} ${escapeHTML(effCurText)})</span></div>`
+                : `<div class="fx-group"><span class="fx-chunk">원화 체감</span><span class="fx-chunk">(1 USD = ${escapeHTML(effCurText)})</span></div>`;
             const rightHtml = fxAdj.krwNetProfit >= 0
-                ? `<span>남은 평가 <strong>${escapeHTML(formatPreciseKrw(fxAdj.krwRemain))}</strong> · 원화 이익 <strong class="text-emerald-300">+${escapeHTML(formatPreciseKrw(fxAdj.krwNetProfit))} (+${fxAdj.krwReturnPct.toFixed(1)}%)</strong></span>`
-                : `<span>남은 평가 <strong>${escapeHTML(formatPreciseKrw(fxAdj.krwRemain))}</strong> · 원화 손실 <strong class="text-rose-300">-${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.krwNetProfit)))} (${fxAdj.krwReturnPct.toFixed(1)}%)</strong> · 복구 <strong class="text-emerald-300">+${escapeHTML(formatPreciseKrw(fxAdj.krwRequiredAmount))}</strong></span>`;
+                ? `<div class="fx-group"><span class="fx-chunk">남은 평가 <strong>${escapeHTML(formatPreciseKrw(fxAdj.krwRemain))}</strong></span><span class="fx-chunk text-slate-400">·</span><span class="fx-chunk">원화 이익 <strong class="text-emerald-300">+${escapeHTML(formatPreciseKrw(fxAdj.krwNetProfit))}</strong><strong class="text-emerald-300">(+${fxAdj.krwReturnPct.toFixed(1)}%)</strong></span></div>`
+                : `<div class="fx-group"><span class="fx-chunk">남은 평가 <strong>${escapeHTML(formatPreciseKrw(fxAdj.krwRemain))}</strong></span><span class="fx-chunk text-slate-400">·</span><span class="fx-chunk">원화 손실 <strong class="text-rose-300">-${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.krwNetProfit)))}</strong><strong class="text-rose-300">(${fxAdj.krwReturnPct.toFixed(1)}%)</strong></span><span class="fx-chunk text-slate-400">·</span><span class="fx-chunk">복구 <strong class="text-emerald-300">+${escapeHTML(formatPreciseKrw(fxAdj.krwRequiredAmount))}</strong></span></div>`;
             krwLine.innerHTML = `
                 ${capitalFxRowHtml}
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span>${leftLabel}</span>
+                <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    ${leftHtml}
                     ${rightHtml}
                 </div>
             `;
@@ -5594,24 +5641,24 @@
             const capDiffColor = bridge.krwFxDiff >= 0 ? 'text-emerald-700' : 'text-rose-600';
             compCard.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
-                    <span class="text-slate-500">초기 원금 원화 (매입 → ${curShortTag})</span>
-                    <span><strong>${escapeHTML(formatPreciseKrw(bridge.krwBuyCapital))}</strong> → <strong>${escapeHTML(formatPreciseKrw(bridge.krwCurCapital))}</strong> (<strong class="${capDiffColor}">${capDiffSign}${escapeHTML(formatPreciseKrw(Math.abs(bridge.krwFxDiff)))}</strong>)</span>
+                    <span class="text-slate-500 whitespace-nowrap">초기 원금 원화 (매입 → ${curShortTag})</span>
+                    <div class="fx-group sm:justify-end"><span class="fx-chunk"><strong>${escapeHTML(formatPreciseKrw(bridge.krwBuyCapital))}</strong></span><span class="fx-chunk">→ <strong>${escapeHTML(formatPreciseKrw(bridge.krwCurCapital))}</strong></span><span class="fx-chunk"><strong class="${capDiffColor}">(${capDiffSign}${escapeHTML(formatPreciseKrw(Math.abs(bridge.krwFxDiff)))})</strong></span></div>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
-                    <span class="text-slate-500">매수 환율 → 비교 환율</span>
-                    <strong class="text-slate-800">${escapeHTML(formatFxRateLabel(fxAdj.effectiveBuyFx))} → ${escapeHTML(formatFxRateLabel(fxAdj.effectiveCurFx))} (${fxSign}${fxAdj.fxChangePct.toFixed(1)}%)</strong>
+                    <span class="text-slate-500 whitespace-nowrap">매수 환율 → 비교 환율</span>
+                    <div class="fx-group sm:justify-end"><span class="fx-chunk"><strong class="text-slate-800">${escapeHTML(formatFxRateLabel(fxAdj.effectiveBuyFx))} → ${escapeHTML(formatFxRateLabel(fxAdj.effectiveCurFx))}</strong></span><span class="fx-chunk"><strong class="text-slate-800">(${fxSign}${fxAdj.fxChangePct.toFixed(1)}%)</strong></span></div>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
-                    <span class="text-slate-500">달러 기준 vs 원화 실질 손익</span>
-                    <span>달러 <strong>${usdLabel}</strong> / 원화 <strong class="${fxAdj.krwReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${krwSign}${fxAdj.krwReturnPct.toFixed(1)}%</strong></span>
+                    <span class="text-slate-500 whitespace-nowrap">달러 기준 vs 원화 실질 손익</span>
+                    <div class="fx-group sm:justify-end"><span class="fx-chunk">달러 <strong>${usdLabel}</strong></span><span class="fx-chunk text-slate-400">/</span><span class="fx-chunk">원화 <strong class="${fxAdj.krwReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${krwSign}${fxAdj.krwReturnPct.toFixed(1)}%</strong></span></div>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
-                    <span class="text-slate-500">원화 본전 복구 필요 주가 상승</span>
-                    <strong class="text-indigo-700">+${fxAdj.krwRequiredGainPct.toFixed(2)}%</strong>
+                    <span class="text-slate-500 whitespace-nowrap">원화 본전 복구 필요 주가 상승</span>
+                    <strong class="text-indigo-700 whitespace-nowrap">+${fxAdj.krwRequiredGainPct.toFixed(2)}%</strong>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 pt-1 border-t border-slate-100">
-                    <span class="text-slate-500">${impactLabel}</span>
-                    <strong class="${impactColor}">${impactSign}${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.fxImpactKrw)))}</strong>
+                    <span class="text-slate-500 whitespace-nowrap">${impactLabel}</span>
+                    <strong class="${impactColor} whitespace-nowrap">${impactSign}${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.fxImpactKrw)))}</strong>
                 </div>
             `;
         }
@@ -5643,8 +5690,8 @@
                 if (totalCostNow > 0) {
                     barKrwEl.innerHTML = buildUsdCapitalFxHtml(totalCostNow, state.profitBuyFxRate, effSellFxNow, {
                         theme: 'light',
+                        layout: 'inline',
                         curLabel: sellTagNow,
-                        compact: true,
                         showPromptWhenNoBuyFx: true
                     });
                     barKrwEl.className = 'text-[11px] font-bold pt-1 border-t border-sky-200/70 text-sky-900';
@@ -5682,24 +5729,27 @@
             ? `매입 ${formatFxRateLabel(fxAdj.effectiveBuyFx)} → ${sellTag} ${formatFxRateLabel(fxAdj.effectiveSellFx)}`
             : `1 USD = ${formatFxRateLabel(fxAdj.effectiveSellFx)} 기준`;
         if (krwHintEl) {
-            krwHintEl.textContent = isCurrentOnlyMode
-                ? `원화 현재 실질 ${krwSign}${formatPreciseKrw(Math.abs(fxAdj.krwNetProfit))} (${fxPairLabel} · ${taxLabel}원화 수익률 ${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)`
-                : `원화 실질 ${krwSign}${formatPreciseKrw(Math.abs(fxAdj.krwNetProfit))} (${fxPairLabel} · ${taxLabel}원화 수익률 ${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)`;
-            krwHintEl.className = `text-xs font-bold mt-1 ${fxAdj.krwNetProfit >= 0 ? 'text-sky-300' : 'text-rose-300'}`;
+            const labelPrefix = isCurrentOnlyMode ? '원화 현재 실질' : '원화 실질';
+            krwHintEl.innerHTML = `
+                <span class="fx-chunk">${labelPrefix} ${krwSign}${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.krwNetProfit)))}</span>
+                <span class="fx-chunk text-slate-300">(${escapeHTML(fxPairLabel)})</span>
+                <span class="fx-chunk">${escapeHTML(taxLabel)}원화 ${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%</span>
+            `;
+            krwHintEl.className = `fx-group text-xs font-bold mt-1.5 ${fxAdj.krwNetProfit >= 0 ? 'text-sky-300' : 'text-rose-300'}`;
             krwHintEl.classList.remove('hidden');
         }
         if (barKrwEl) {
             const bridge = calcUsdCapitalFxBridge(calc.totalCost, state.profitBuyFxRate, fxAdj.effectiveSellFx);
-            const fxGapText = hasBuyFx
-                ? ` · ${fxAdj.fxImpactKrw >= 0 ? '환차익 +' : '환차손 -'}${formatPreciseKrw(Math.abs(fxAdj.fxImpactKrw))}`
-                : '';
             const capBridgeLine = hasBuyFx
-                ? `<div class="text-[11px] font-semibold text-slate-600 mb-0.5">초기 원금: 매입 <strong>${escapeHTML(formatPreciseKrw(bridge.krwBuyCapital))}</strong> → ${sellTag}환율 <strong>${escapeHTML(formatPreciseKrw(bridge.krwCurCapital))}</strong> (<strong class="${bridge.krwFxDiff >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${bridge.krwFxDiff >= 0 ? '+' : '-'}${escapeHTML(formatPreciseKrw(Math.abs(bridge.krwFxDiff)))}, ${bridge.krwFxDiffPct >= 0 ? '+' : ''}${bridge.krwFxDiffPct.toFixed(1)}%</strong>)</div>`
+                ? `<div class="fx-group text-[11px] font-semibold text-slate-600 mb-0.5"><span class="fx-chunk">초기 원금</span><span class="fx-chunk">매입 <strong>${escapeHTML(formatPreciseKrw(bridge.krwBuyCapital))}</strong></span><span class="fx-chunk">→ ${sellTag}환율 <strong>${escapeHTML(formatPreciseKrw(bridge.krwCurCapital))}</strong></span><span class="fx-chunk"><strong class="${bridge.krwFxDiff >= 0 ? 'text-emerald-700' : 'text-rose-600'}">(${bridge.krwFxDiff >= 0 ? '+' : '-'}${escapeHTML(formatPreciseKrw(Math.abs(bridge.krwFxDiff)))} · ${bridge.krwFxDiffPct >= 0 ? '+' : ''}${bridge.krwFxDiffPct.toFixed(1)}%)</strong></span></div>`
                 : '';
-            const profitText = isCurrentOnlyMode
-                ? `원화 현재 ${taxEnabled ? '세후 순손익' : '실질 손익'} ≈ ${krwSign}${formatPreciseKrw(Math.abs(fxAdj.krwNetProfit))} (${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%${fxGapText})`
-                : `원화 예상 ${taxEnabled ? '세후 순수익' : '실질 수익'} ≈ ${krwSign}${formatPreciseKrw(Math.abs(fxAdj.krwNetProfit))} (${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%${fxGapText})`;
-            barKrwEl.innerHTML = `${capBridgeLine}<div class="${fxAdj.krwNetProfit >= 0 ? 'text-sky-900' : 'text-rose-700'}">${escapeHTML(profitText)}</div>`;
+            const profitLead = isCurrentOnlyMode
+                ? `원화 현재 ${taxEnabled ? '세후 순손익' : '실질 손익'} ≈ ${krwSign}${formatPreciseKrw(Math.abs(fxAdj.krwNetProfit))}`
+                : `원화 예상 ${taxEnabled ? '세후 순수익' : '실질 수익'} ≈ ${krwSign}${formatPreciseKrw(Math.abs(fxAdj.krwNetProfit))}`;
+            const fxGapChunk = hasBuyFx
+                ? `<span class="fx-chunk">· ${fxAdj.fxImpactKrw >= 0 ? '환차익 +' : '환차손 -'}${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.fxImpactKrw)))}</span>`
+                : '';
+            barKrwEl.innerHTML = `${capBridgeLine}<div class="fx-group ${fxAdj.krwNetProfit >= 0 ? 'text-sky-900' : 'text-rose-700'}"><span class="fx-chunk">${escapeHTML(profitLead)}</span><span class="fx-chunk">(${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%)</span>${fxGapChunk}</div>`;
             barKrwEl.className = 'text-[11px] font-bold pt-1.5 border-t border-sky-200/70 space-y-0.5';
         }
 
@@ -5710,20 +5760,20 @@
             const capDiffSign = bridge.krwFxDiff >= 0 ? '+' : '-';
             compCard.innerHTML = `
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
-                    <span class="text-slate-500">초기 원금 원화 (매입 → ${sellTag})</span>
-                    <span><strong>${escapeHTML(formatPreciseKrw(bridge.krwBuyCapital))}</strong> → <strong>${escapeHTML(formatPreciseKrw(bridge.krwCurCapital))}</strong> (<strong class="${bridge.krwFxDiff >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${capDiffSign}${escapeHTML(formatPreciseKrw(Math.abs(bridge.krwFxDiff)))}</strong>)</span>
+                    <span class="text-slate-500 whitespace-nowrap">초기 원금 원화 (매입 → ${sellTag})</span>
+                    <div class="fx-group sm:justify-end"><span class="fx-chunk"><strong>${escapeHTML(formatPreciseKrw(bridge.krwBuyCapital))}</strong></span><span class="fx-chunk">→ <strong>${escapeHTML(formatPreciseKrw(bridge.krwCurCapital))}</strong></span><span class="fx-chunk"><strong class="${bridge.krwFxDiff >= 0 ? 'text-emerald-700' : 'text-rose-600'}">(${capDiffSign}${escapeHTML(formatPreciseKrw(Math.abs(bridge.krwFxDiff)))})</strong></span></div>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
-                    <span class="text-slate-500">매수 환율 → 매도 예상 환율</span>
-                    <strong>${escapeHTML(formatFxRateLabel(fxAdj.effectiveBuyFx))} → ${escapeHTML(formatFxRateLabel(fxAdj.effectiveSellFx))} (${fxSign}${fxAdj.fxChangePct.toFixed(1)}%)</strong>
+                    <span class="text-slate-500 whitespace-nowrap">매수 환율 → 매도 예상 환율</span>
+                    <div class="fx-group sm:justify-end"><span class="fx-chunk"><strong>${escapeHTML(formatFxRateLabel(fxAdj.effectiveBuyFx))} → ${escapeHTML(formatFxRateLabel(fxAdj.effectiveSellFx))}</strong></span><span class="fx-chunk"><strong>(${fxSign}${fxAdj.fxChangePct.toFixed(1)}%)</strong></span></div>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2">
-                    <span class="text-slate-500">달러 ${taxEnabled ? '세후 ' : '세전 '}수익률 vs 원화 실질 수익률</span>
-                    <span>달러 <strong>${calc.netReturnPct >= 0 ? '+' : ''}${calc.netReturnPct.toFixed(1)}%</strong> / 원화 <strong class="${fxAdj.krwNetReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%</strong></span>
+                    <span class="text-slate-500 whitespace-nowrap">달러 ${taxEnabled ? '세후 ' : '세전 '}수익률 vs 원화 실질 수익률</span>
+                    <div class="fx-group sm:justify-end"><span class="fx-chunk">달러 <strong>${calc.netReturnPct >= 0 ? '+' : ''}${calc.netReturnPct.toFixed(1)}%</strong></span><span class="fx-chunk text-slate-400">/</span><span class="fx-chunk">원화 <strong class="${fxAdj.krwNetReturnPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${fxAdj.krwNetReturnPct >= 0 ? '+' : ''}${fxAdj.krwNetReturnPct.toFixed(1)}%</strong></span></div>
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 pt-1 border-t border-slate-100">
-                    <span class="text-slate-500">환율 변동 영향(환차손익)</span>
-                    <strong class="${fxAdj.fxImpactKrw >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${impactSign}${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.fxImpactKrw)))}</strong>
+                    <span class="text-slate-500 whitespace-nowrap">환율 변동 영향(환차손익)</span>
+                    <strong class="${fxAdj.fxImpactKrw >= 0 ? 'text-emerald-700' : 'text-rose-600'} whitespace-nowrap">${impactSign}${escapeHTML(formatPreciseKrw(Math.abs(fxAdj.fxImpactKrw)))}</strong>
                 </div>
             `;
         }
