@@ -225,7 +225,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.5</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.6</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -442,7 +442,7 @@
                                     </button>
                                     <button type="button" onclick="window.saveCurrentToStock('simulator')"
                                         class="px-2 py-0.5 rounded-md bg-amber-600 hover:bg-amber-700 text-[11px] font-bold text-white transition-colors whitespace-nowrap">
-                                        + 현재 값 저장
+                                        + 종목 추가
                                     </button>
                                 </div>
                             </div>
@@ -454,15 +454,25 @@
                             <!-- 종목별 평단가 × 수량 입력 리스트 (JS에서 동적 렌더링) -->
                             <div id="capitalHoldingsList" class="space-y-2"></div>
 
-                            <!-- 종목 추가 버튼 (투톤 SVG 플러스 아이콘) -->
-                            <button type="button" id="btnAddHoldingRow" onclick="window.addHoldingRow()"
-                                class="w-full py-2 px-3 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 hover:bg-indigo-50 text-xs font-bold text-indigo-700 flex items-center justify-center gap-1.5 transition-colors">
-                                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                    <circle cx="12" cy="12" r="9" class="fill-indigo-100 stroke-indigo-500" stroke-width="1.8" />
-                                    <path d="M12 8.5v7M8.5 12h7" class="stroke-indigo-700" stroke-width="2" stroke-linecap="round" />
-                                </svg>
-                                <span>종목 추가 (여러 종목 원금 합산)</span>
-                            </button>
+                            <!-- 입력한 값으로 내 종목 추가 / 합산용 입력 칸 추가 버튼 -->
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <button type="button" id="btnSaveHoldingToStocks" onclick="window.saveCurrentToStock('simulator')"
+                                    class="w-full py-2.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-xs font-bold text-white shadow-xs flex items-center justify-center gap-1.5 transition-colors">
+                                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                        <rect x="4" y="4" width="16" height="16" rx="4" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" />
+                                        <path d="M12 8.5v7M8.5 12h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                                    </svg>
+                                    <span>입력한 값으로 종목 추가</span>
+                                </button>
+                                <button type="button" id="btnAddHoldingRow" onclick="window.addHoldingRow()"
+                                    class="w-full py-2.5 px-3 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 hover:bg-indigo-50 text-xs font-bold text-indigo-700 flex items-center justify-center gap-1.5 transition-colors">
+                                    <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                        <circle cx="12" cy="12" r="9" class="fill-indigo-100 stroke-indigo-500" stroke-width="1.8" />
+                                        <path d="M12 8.5v7M8.5 12h7" class="stroke-indigo-700" stroke-width="2" stroke-linecap="round" />
+                                    </svg>
+                                    <span>합산용 칸 추가 (여러 종목 합산)</span>
+                                </button>
+                            </div>
 
                             <!-- 계산식 및 산출 원금 요약 -->
                             <div class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3.5 py-2.5 space-y-1">
@@ -818,7 +828,7 @@
                                     </button>
                                     <button type="button" onclick="window.saveCurrentToStock('profit')"
                                         class="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-[11px] font-bold text-white transition-colors whitespace-nowrap">
-                                        + 현재 종목 저장
+                                        + 종목 추가
                                     </button>
                                 </div>
                             </div>

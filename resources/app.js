@@ -3685,7 +3685,7 @@
         const profitChips = document.getElementById('profitStockQuickChips');
 
         if (state.stocks.length === 0) {
-            const emptyHtml = '<span class="text-[11px] text-slate-500">아직 저장된 종목이 없습니다. 값을 입력하고 <strong>+ 현재 값 저장</strong>을 눌러 두면 다음부터 클릭 한 번으로 불러옵니다.</span>';
+            const emptyHtml = '<span class="text-[11px] text-slate-500">아직 저장된 종목이 없습니다. 평단가와 보유 주식 수를 입력하고 <strong>+ 종목 추가</strong>를 눌러 두면 다음부터 클릭 한 번으로 불러옵니다.</span>';
             if (simChips) simChips.innerHTML = emptyHtml;
             if (profitChips) profitChips.innerHTML = emptyHtml;
             return;
