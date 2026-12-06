@@ -251,7 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
     }
 
-    /// 공개 읽기 전용 환율 API(화이트리스트 2곳만)에서 오늘의 USD -> KRW 환율을 조회합니다.
+    /// 공개 읽기 전용 환율 API(Npay 증권 하나은행 1순위 + 글로벌/ECB 폴백)에서 오늘의 USD -> KRW 환율을 조회합니다.
     /// 사용자의 투자 입력 데이터는 외부로 일절 전송하지 않습니다.
     private func fetchLiveUsdKrwRate() {
         Self.requestFxEndpoints(index: 0) { [weak self] jsonResult in
@@ -263,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     nonisolated private static func requestFxEndpoints(index: Int, completion: @escaping @Sendable (String) -> Void) {
         let endpoints: [(url: String, kind: String)] = [
+            ("https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW", "npay-hana"),
             ("https://open.er-api.com/v6/latest/USD", "er-api"),
             ("https://api.frankfurter.app/latest?from=USD&to=KRW", "frankfurter")
         ]
@@ -282,34 +283,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: config)
 
-        session.dataTask(with: url) { data, response, error in
+        var request = URLRequest(url: url)
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        session.dataTask(with: request) { data, response, error in
             guard error == nil,
                   let http = response as? HTTPURLResponse,
                   (200...299).contains(http.statusCode),
                   let data = data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rates = obj["rates"] as? [String: Any],
-                  let krwVal = rates["KRW"] as? NSNumber else {
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 requestFxEndpoints(index: index + 1, completion: completion)
                 return
             }
-            let rate = krwVal.doubleValue
-            guard rate >= 800 && rate <= 3000 else {
-                requestFxEndpoints(index: index + 1, completion: completion)
-                return
-            }
+
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd"
+            df.timeZone = TimeZone(identifier: "Asia/Seoul") ?? .current
+            let todayKst = df.string(from: Date())
+
+            let parsedRate: Double?
             let dateStr: String
-            if ep.kind == "frankfurter", let d = obj["date"] as? String, !d.isEmpty {
-                dateStr = d
+
+            if ep.kind == "npay-hana" {
+                if let result = obj["result"] as? [String: Any] {
+                    if let priceStr = result["closePrice"] as? String {
+                        let cleaned = priceStr.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        parsedRate = Double(cleaned)
+                    } else if let numVal = result["closePrice"] as? NSNumber {
+                        parsedRate = numVal.doubleValue
+                    } else {
+                        parsedRate = nil
+                    }
+                    if let tradedAt = result["localTradedAt"] as? String, tradedAt.count >= 10 {
+                        dateStr = String(tradedAt.prefix(10))
+                    } else {
+                        dateStr = todayKst
+                    }
+                } else {
+                    parsedRate = nil
+                    dateStr = todayKst
+                }
             } else {
-                let df = DateFormatter()
-                df.dateFormat = "yyyy-MM-dd"
-                df.timeZone = TimeZone(identifier: "Asia/Seoul") ?? .current
-                dateStr = df.string(from: Date())
+                if let rates = obj["rates"] as? [String: Any],
+                   let krwVal = rates["KRW"] as? NSNumber {
+                    parsedRate = krwVal.doubleValue
+                } else {
+                    parsedRate = nil
+                }
+                if ep.kind == "frankfurter", let d = obj["date"] as? String, !d.isEmpty {
+                    dateStr = d
+                } else {
+                    dateStr = todayKst
+                }
             }
+
+            guard let rate = parsedRate, rate >= 800 && rate <= 3000 else {
+                requestFxEndpoints(index: index + 1, completion: completion)
+                return
+            }
+
             let payload: [String: Any] = [
                 "ok": true,
-                "rate": (rate * 100).rounded() / 100,
+                "rate": (rate * 10000).rounded() / 10000,
                 "date": dateStr,
                 "source": ep.kind
             ]

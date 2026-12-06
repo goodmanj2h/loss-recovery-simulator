@@ -5,7 +5,7 @@
  * - 외부 서버로의 임의 네트워크 요청은 캐싱하거나 중계하지 않습니다.
  */
 
-const CACHE_NAME = 'loss-recovery-sim-v4.3';
+const CACHE_NAME = 'loss-recovery-sim-v4.4';
 
 // 오프라인에서도 앱이 100% 작동하도록 미리 캐싱할 로컬 파일 목록
 const PRECACHE_ASSETS = [

@@ -47,6 +47,7 @@
         fxRate: 1400,             // 전역 기준 USD/KRW 환율 (자동 조회 또는 사용자 설정)
         fxDate: '',               // 환율 기준 날짜 (YYYY-MM-DD)
         fxSource: 'default',      // 'live' | 'manual' | 'cached' | 'default'
+        fxProvider: '',           // 'npay-hana' | 'er-api' | 'frankfurter' | 'manual' | ''
         fxSimOpen: false,         // 손실복구 환율 변동 시뮬레이터 펼침 여부
         simBuyFxRate: 0,          // 손실복구 매수 당시 환율 (0이면 기준 환율 동일 적용)
         simCurFxRate: 0,          // 손실복구 현재 비교 환율 (0이면 기준 환율 동일 적용)
@@ -193,8 +194,10 @@
             return /(조|억|만)$/.test(exact) ? `${exact} 주` : `${exact}주`;
         }
         if (kind === 'fx') {
-            const krwText = formatReadableInputValue(num, 'money', 'KRW');
-            return krwText ? `1달러 = ${krwText}` : '';
+            const exact = formatExactKoreanNumber(num, 4);
+            if (!exact) return '';
+            const krwUnit = /(조|억|만)$/.test(exact) ? `${exact} 원` : `${exact}원`;
+            return `1달러 = ${krwUnit}`;
         }
         if (kind === 'pct') {
             const pctText = num.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
@@ -332,23 +335,23 @@
         return `${Math.round(price).toLocaleString('ko-KR')}원`;
     }
 
-    /** 환율 숫자를 소수점 둘째 자리까지 정밀 반올림합니다 (예: 1387.45). */
+    /** 환율 숫자를 소수점 넷째 자리까지 정밀 반올림합니다 (예: 1387.4525). */
     function roundFxRate(val) {
         const n = Number(val);
-        return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+        return Number.isFinite(n) && n > 0 ? Math.round(n * 10000) / 10000 : 0;
     }
 
-    /** 입력란에 표시할 환율 문자열을 반환합니다 (콤마 포함, 소수 최대 2자리). */
+    /** 입력란에 표시할 환율 문자열을 반환합니다 (콤마 포함, 소수 최대 4자리). */
     function formatFxRateInput(val) {
         const r = roundFxRate(val);
-        return r > 0 ? r.toLocaleString('ko-KR', { maximumFractionDigits: 2 }) : '';
+        return r > 0 ? r.toLocaleString('ko-KR', { maximumFractionDigits: 4 }) : '';
     }
 
-    /** 배지·요약 줄에 표시할 환율 라벨을 반환합니다 (예: 1,387.45원; 금액 숨김 모드 반영). */
+    /** 배지·요약 줄에 표시할 환율 라벨을 반환합니다 (예: 1,387.4525원; 금액 숨김 모드 반영). */
     function formatFxRateLabel(val) {
         if (state.privacyMode) return '••••원';
         const r = roundFxRate(val);
-        return `${r.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원`;
+        return `${r.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원`;
     }
 
     /**
@@ -1435,7 +1438,7 @@
                     const addKrwCost = Math.round(addAmount * todayFx);
                     const totalKrwBuyCost = beforeBridge.krwBuyCapital + addKrwCost;
                     const weightedBuyFx = afterCost > 0 ? roundFxRate(totalKrwBuyCost / afterCost) : todayFx;
-                    const hasAnyBuyFx = state.labBuyFxRate > 0 && Math.abs(weightedBuyFx - todayFx) >= 0.01;
+                    const hasAnyBuyFx = state.labBuyFxRate > 0 && Math.abs(weightedBuyFx - todayFx) >= 0.0001;
                     dcaAfterKrwEl.innerHTML = buildUsdCapitalFxHtml(afterCost, hasAnyBuyFx ? weightedBuyFx : 0, todayFx, {
                         theme: 'dark',
                         layout: 'inline',
@@ -1888,7 +1891,7 @@
     /** 기존 v1(배열)과 v2(통합 금고 객체) 데이터를 안전하게 파싱·마이그레이션합니다. */
     function parseVaultData(parsed) {
         if (Array.isArray(parsed)) {
-            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', stockSortMode: 'custom' };
+            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom' };
         }
         if (parsed && typeof parsed === 'object') {
             const savedFx = Number(parsed.fxRate);
@@ -1898,13 +1901,14 @@
                 stocks: Array.isArray(parsed.stocks) ? parsed.stocks : [],
                 privacyMode: Boolean(parsed.privacyMode),
                 lastSession: parsed.lastSession && typeof parsed.lastSession === 'object' ? parsed.lastSession : null,
-                fxRate: Number.isFinite(savedFx) && savedFx >= 800 && savedFx <= 3000 ? savedFx : 1400,
+                fxRate: Number.isFinite(savedFx) && savedFx >= 800 && savedFx <= 3000 ? roundFxRate(savedFx) : 1400,
                 fxDate: typeof parsed.fxDate === 'string' ? parsed.fxDate : '',
                 fxSource: typeof parsed.fxSource === 'string' ? parsed.fxSource : 'default',
+                fxProvider: typeof parsed.fxProvider === 'string' ? parsed.fxProvider : '',
                 stockSortMode: validSortModes.includes(parsed.stockSortMode) ? parsed.stockSortMode : 'custom'
             };
         }
-        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', stockSortMode: 'custom' };
+        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', fxProvider: '', stockSortMode: 'custom' };
     }
 
     /** 현재 시뮬레이터 + 목표 주가 수익 탭의 입력 스냅샷을 직렬화합니다. */
@@ -2058,9 +2062,10 @@
         state.stocks = vault.stocks;
         state.privacyMode = Boolean(vault.privacyMode);
         state.lastSession = vault.lastSession;
-        state.fxRate = vault.fxRate > 0 ? vault.fxRate : 1400;
+        state.fxRate = vault.fxRate > 0 ? roundFxRate(vault.fxRate) : 1400;
         state.fxDate = vault.fxDate || '';
         state.fxSource = vault.fxSource || 'default';
+        state.fxProvider = vault.fxProvider || '';
         state.stockSortMode = vault.stockSortMode || 'custom';
         state.vaultLoaded = true;
 
@@ -2077,9 +2082,9 @@
         renderScenarioTable();
         if (typeof renderStocksUI === 'function') renderStocksUI();
 
-        // 오늘 날짜 환율이 아직 갱신되지 않았으면(수동 고정이 아닌 경우) 백그라운드로 1회 자동 조회
-        const todayStr = new Date().toISOString().slice(0, 10);
-        if (state.fxSource !== 'manual' && state.fxDate !== todayStr && typeof window.refreshLiveFxRate === 'function') {
+        // 오늘(KST) 환율이 아직 갱신되지 않았거나 구 글로벌 환율 캐시인 경우(수동 고정 제외) Npay 증권 최신 환율 자동 조회
+        const todayStr = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        if (state.fxSource !== 'manual' && (state.fxDate !== todayStr || state.fxProvider !== 'npay-hana') && typeof window.refreshLiveFxRate === 'function') {
             window.refreshLiveFxRate(true);
         }
     }
@@ -2121,6 +2126,7 @@
             fxRate: state.fxRate,
             fxDate: state.fxDate,
             fxSource: state.fxSource,
+            fxProvider: state.fxProvider,
             stockSortMode: state.stockSortMode,
             lastSession: nextSession
         };
@@ -5368,9 +5374,11 @@
 
     function applyFetchedFxRate(rate, dateStr, source, silent) {
         if (!Number.isFinite(rate) || rate < 800 || rate > 3000) return false;
-        state.fxRate = Math.round(rate * 100) / 100;
-        state.fxDate = dateStr || new Date().toISOString().slice(0, 10);
-        state.fxSource = source || 'live';
+        const todayKst = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        state.fxRate = roundFxRate(rate);
+        state.fxDate = dateStr || todayKst;
+        state.fxSource = 'live';
+        state.fxProvider = (source === 'npay-hana' || source === 'er-api' || source === 'frankfurter') ? source : (state.fxProvider || '');
         syncFxPanelsUI();
         updateSharesSummaryOnly();
         updateSimulatorUI('fxUpdate');
@@ -5381,7 +5389,11 @@
         if (state.vaultLoaded) persistVault(true, { skipCloudSync: true });
         if (!silent) {
             const badgeEl = document.getElementById('simFxDateBadge');
-            if (badgeEl) badgeEl.textContent = `${state.fxDate} 최신`;
+            if (badgeEl) {
+                badgeEl.textContent = state.fxProvider === 'npay-hana'
+                    ? 'Npay(하나은행) 최신'
+                    : `${state.fxDate} 최신`;
+            }
         }
         return true;
     }
@@ -5393,11 +5405,11 @@
         if (btnSim) btnSim.textContent = '오늘 환율';
         if (btnProfit) btnProfit.textContent = '오늘 환율';
         if (payload && payload.ok && payload.rate) {
-            applyFetchedFxRate(Number(payload.rate), payload.date, 'live', false);
+            applyFetchedFxRate(Number(payload.rate), payload.date, payload.source || 'live', false);
         }
     };
 
-    /** 화이트리스트 공개 환율 API에서 오늘의 USD/KRW 환율을 조회합니다 (오프라인 시 캐시/기본 환율 유지). */
+    /** Npay 증권(하나은행) 1순위 + 글로벌/ECB 폴백 공개 환율 API에서 오늘의 USD/KRW 환율을 조회합니다 (오프라인 시 캐시/기본 환율 유지). */
     window.refreshLiveFxRate = async function (silent = false) {
         const btnSim = document.getElementById('btnRefreshFxSim');
         const btnProfit = document.getElementById('btnRefreshFxProfit');
@@ -5416,7 +5428,7 @@
             try {
                 const res = await window.desktopScenarioStore.fetchFx();
                 if (res && res.ok) {
-                    applyFetchedFxRate(Number(res.rate), res.date, 'live', silent);
+                    applyFetchedFxRate(Number(res.rate), res.date, res.source || 'live', silent);
                 }
             } catch (_err) {
                 // 오프라인/실패 시 기존 환율 유지
@@ -5427,9 +5439,10 @@
             return;
         }
 
-        // 웹 / PWA 직접 fetch (CSP 화이트리스트 2개 엔드포인트)
-        const todayStr = new Date().toISOString().slice(0, 10);
+        // 웹 / PWA 직접 fetch (1순위: Npay 증권 하나은행 Edge 프록시 -> 2순위: er-api -> 3순위: frankfurter)
+        const todayStr = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
         const endpoints = [
+            { url: 'https://mzrhakyebffvxvqwuwhf.supabase.co/functions/v1/fx-usdkrw', kind: 'edge-npay' },
             { url: 'https://open.er-api.com/v6/latest/USD', kind: 'er-api' },
             { url: 'https://api.frankfurter.app/latest?from=USD&to=KRW', kind: 'frankfurter' }
         ];
@@ -5438,10 +5451,20 @@
                 const resp = await fetch(ep.url, { cache: 'no-store' });
                 if (!resp.ok) continue;
                 const data = await resp.json();
-                const rate = Number(data && data.rates && data.rates.KRW);
+                let rate = NaN;
+                let dateStr = todayStr;
+                let source = ep.kind;
+                if (ep.kind === 'edge-npay') {
+                    if (!data || !data.ok) continue;
+                    rate = Number(data.rate);
+                    dateStr = data.date ? String(data.date) : todayStr;
+                    source = data.source || 'npay-hana';
+                } else {
+                    rate = Number(data && data.rates && data.rates.KRW);
+                    dateStr = ep.kind === 'frankfurter' && data && data.date ? String(data.date) : todayStr;
+                }
                 if (Number.isFinite(rate) && rate >= 800 && rate <= 3000) {
-                    const dateStr = ep.kind === 'frankfurter' && data.date ? String(data.date) : todayStr;
-                    applyFetchedFxRate(rate, dateStr, 'live', silent);
+                    applyFetchedFxRate(rate, dateStr, source, silent);
                     break;
                 }
             } catch (_err) {
@@ -5457,8 +5480,9 @@
         const isUsd = state.currency === 'USD';
         const fx = getActiveFxRate();
         const fxFormatted = formatFxRateInput(fx);
+        const providerPrefix = state.fxProvider === 'npay-hana' ? 'Npay(하나은행) ' : '';
         const badgeText = state.fxSource === 'live' && state.fxDate
-            ? `${state.fxDate} 기준`
+            ? `${providerPrefix}${state.fxDate} 기준`
             : (state.fxSource === 'manual' ? '직접 설정' : `기본 ${fxFormatted}원`);
 
         const simPanel = document.getElementById('simFxPanel');
@@ -6046,7 +6070,8 @@
                 if (val >= 500 && val <= 5000) {
                     state.fxRate = val;
                     state.fxSource = 'manual';
-                    state.fxDate = new Date().toISOString().slice(0, 10);
+                    state.fxProvider = 'manual';
+                    state.fxDate = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
                     syncFxPanelsUI();
                     updateSharesSummaryOnly();
                     updateSimulatorUI('fxManual');

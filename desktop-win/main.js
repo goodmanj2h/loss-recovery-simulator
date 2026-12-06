@@ -250,10 +250,16 @@ app.whenReady().then(() => {
         return true;
     });
 
-    // 공개 읽기 전용 USD -> KRW 환율 1건만 화이트리스트 2개 API에서 조회 (사용자 데이터 전송 없음)
+    // 공개 읽기 전용 USD -> KRW 환율 1건만 Npay 증권(하나은행) 1순위 + 글로벌/ECB 폴백에서 조회 (사용자 데이터 전송 없음)
     ipcMain.handle('fx:fetch', async () => {
         const fetchJson = (targetUrl, timeoutMs = 6000) => new Promise((resolve, reject) => {
-            const req = https.get(targetUrl, { timeout: timeoutMs }, (res) => {
+            const req = https.get(targetUrl, {
+                timeout: timeoutMs,
+                headers: {
+                    'User-Agent': 'Mozilla/5.0',
+                    'Accept': 'application/json'
+                }
+            }, (res) => {
                 if (res.statusCode < 200 || res.statusCode >= 300) {
                     res.resume();
                     reject(new Error(`HTTP ${res.statusCode}`));
@@ -275,20 +281,36 @@ app.whenReady().then(() => {
         });
 
         const endpoints = [
+            { url: 'https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW', kind: 'npay-hana' },
             { url: 'https://open.er-api.com/v6/latest/USD', kind: 'er-api' },
             { url: 'https://api.frankfurter.app/latest?from=USD&to=KRW', kind: 'frankfurter' }
         ];
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
         for (const ep of endpoints) {
             try {
                 const json = await fetchJson(ep.url, 6000);
-                const rate = Number(json && json.rates && json.rates.KRW);
+                let rate = NaN;
+                let dateStr = todayStr;
+                if (ep.kind === 'npay-hana') {
+                    const resObj = json && json.result;
+                    if (resObj) {
+                        rate = Number(String(resObj.closePrice ?? '').replace(/,/g, '').trim());
+                        if (typeof resObj.localTradedAt === 'string' && resObj.localTradedAt.length >= 10) {
+                            dateStr = resObj.localTradedAt.slice(0, 10);
+                        }
+                    }
+                } else {
+                    rate = Number(json && json.rates && json.rates.KRW);
+                    if (ep.kind === 'frankfurter' && json && json.date) {
+                        dateStr = String(json.date);
+                    }
+                }
                 if (Number.isFinite(rate) && rate >= 800 && rate <= 3000) {
                     return {
                         ok: true,
-                        rate: Math.round(rate * 100) / 100,
-                        date: ep.kind === 'frankfurter' && json.date ? String(json.date) : todayStr,
+                        rate: Math.round(rate * 10000) / 10000,
+                        date: dateStr,
                         source: ep.kind
                     };
                 }

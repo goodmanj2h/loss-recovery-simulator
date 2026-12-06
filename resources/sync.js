@@ -339,6 +339,7 @@
             fxRate: Number(loc.fxRate) > 0 ? Number(loc.fxRate) : (Number(rem.fxRate) > 0 ? Number(rem.fxRate) : 1400),
             fxDate: loc.fxDate || rem.fxDate || '',
             fxSource: loc.fxSource || rem.fxSource || 'default',
+            fxProvider: loc.fxProvider || rem.fxProvider || '',
             stockSortMode: loc.stockSortMode || rem.stockSortMode || 'custom',
             lastSession: loc.lastSession || rem.lastSession || null
         };
