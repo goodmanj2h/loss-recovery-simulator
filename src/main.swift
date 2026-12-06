@@ -214,9 +214,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         case "clear":
             scenarioStore.clear()
 
+        case "fetchFx":
+            fetchLiveUsdKrwRate()
+
         default:
             break
         }
+    }
+
+    /// 공개 읽기 전용 환율 API(화이트리스트 2곳만)에서 오늘의 USD -> KRW 환율을 조회합니다.
+    /// 사용자의 투자 입력 데이터는 외부로 일절 전송하지 않습니다.
+    private func fetchLiveUsdKrwRate() {
+        Self.requestFxEndpoints(index: 0) { [weak self] jsonResult in
+            DispatchQueue.main.async {
+                self?.webView?.evaluateJavaScript("window.__onNativeFxLoaded && window.__onNativeFxLoaded(\(jsonResult))")
+            }
+        }
+    }
+
+    nonisolated private static func requestFxEndpoints(index: Int, completion: @escaping @Sendable (String) -> Void) {
+        let endpoints: [(url: String, kind: String)] = [
+            ("https://open.er-api.com/v6/latest/USD", "er-api"),
+            ("https://api.frankfurter.app/latest?from=USD&to=KRW", "frankfurter")
+        ]
+        if index >= endpoints.count {
+            completion("{\"ok\":false}")
+            return
+        }
+        let ep = endpoints[index]
+        guard let url = URL(string: ep.url) else {
+            requestFxEndpoints(index: index + 1, completion: completion)
+            return
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 6.0
+        config.timeoutIntervalForResource = 6.0
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: config)
+
+        session.dataTask(with: url) { data, response, error in
+            guard error == nil,
+                  let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let data = data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rates = obj["rates"] as? [String: Any],
+                  let krwVal = rates["KRW"] as? NSNumber else {
+                requestFxEndpoints(index: index + 1, completion: completion)
+                return
+            }
+            let rate = krwVal.doubleValue
+            guard rate >= 800 && rate <= 3000 else {
+                requestFxEndpoints(index: index + 1, completion: completion)
+                return
+            }
+            let dateStr: String
+            if ep.kind == "frankfurter", let d = obj["date"] as? String, !d.isEmpty {
+                dateStr = d
+            } else {
+                let df = DateFormatter()
+                df.dateFormat = "yyyy-MM-dd"
+                df.timeZone = TimeZone(identifier: "Asia/Seoul") ?? .current
+                dateStr = df.string(from: Date())
+            }
+            let payload: [String: Any] = [
+                "ok": true,
+                "rate": (rate * 100).rounded() / 100,
+                "date": dateStr,
+                "source": ep.kind
+            ]
+            guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+                  let jsonStr = String(data: jsonData, encoding: .utf8) else {
+                requestFxEndpoints(index: index + 1, completion: completion)
+                return
+            }
+            completion(jsonStr)
+        }.resume()
     }
 
     // MARK: - JavaScript alert() / confirm() 네이티브 macOS 대화상자 지원

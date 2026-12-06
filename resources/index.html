@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <!-- [보안] Zero-Network 정책: 모든 외부 네트워크 요청(connect-src 'none') 원천 차단 -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
+    <!-- [보안] Zero-Upload 정책: 사용자 입력 데이터 전송 0건 / 공개 USD-KRW 환율 API 2곳만 읽기 전용 화이트리스트 허용 -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src https://open.er-api.com https://api.frankfurter.app; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
     <!-- PWA & 모바일 홈 화면 설치 지원 -->
     <meta name="theme-color" content="#0f172a">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -307,12 +307,15 @@
                             </button>
 
                             <!-- 계산식 및 산출 원금 요약 -->
-                            <div class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                                <div class="min-w-0">
-                                    <div class="text-[11px] font-bold text-indigo-700">자동 계산된 초기 원금</div>
-                                    <div id="sharesFormulaText" class="text-[11px] text-slate-600 mt-0.5 truncate">평단가와 보유 주식 수를 입력하세요</div>
+                            <div class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3.5 py-2.5 space-y-1">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <div class="text-[11px] font-bold text-indigo-700">자동 계산된 초기 원금</div>
+                                        <div id="sharesFormulaText" class="text-[11px] text-slate-600 mt-0.5 truncate">평단가와 보유 주식 수를 입력하세요</div>
+                                    </div>
+                                    <div id="sharesComputedTotal" class="text-base font-black text-indigo-800 text-right shrink-0">0원</div>
                                 </div>
-                                <div id="sharesComputedTotal" class="text-base font-black text-indigo-800 text-right shrink-0">0원</div>
+                                <div id="sharesComputedKrwHint" class="hidden text-[11px] font-bold text-emerald-700 text-right pt-1 border-t border-indigo-200/60"></div>
                             </div>
                         </div>
 
@@ -333,6 +336,69 @@
                             <div class="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
                                 <span class="text-slate-500">읽기 쉬운 금액</span>
                                 <span id="capitalReadable" class="font-bold text-indigo-700">0원</span>
+                            </div>
+                        </div>
+
+                        <!-- USD 모드 전용: 기준 환율 자동 반영 & 접이식 환차익/환차손 시뮬레이터 -->
+                        <div id="simFxPanel" class="hidden rounded-xl bg-sky-50/75 border border-sky-200/90 p-3 space-y-2.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="px-1.5 py-0.5 rounded bg-sky-600 text-white text-[10px] font-extrabold">USD→KRW</span>
+                                    <span class="text-[11px] font-bold text-slate-800">기준 환율</span>
+                                    <span id="simFxDateBadge" class="text-[10px] font-semibold text-sky-700 bg-white px-1.5 py-0.5 rounded border border-sky-200">기본 1,400원</span>
+                                </div>
+                                <div class="flex items-center gap-1.5">
+                                    <div class="flex items-center gap-1 bg-white border border-sky-300 rounded-lg px-2 py-0.5">
+                                        <input id="globalFxRateInput" type="text" inputmode="decimal" value="1,400"
+                                            class="comma-num-input w-16 text-right text-xs font-black text-slate-900 focus:outline-none">
+                                        <span class="text-[10px] font-bold text-slate-500">원</span>
+                                    </div>
+                                    <button id="btnRefreshFxSim" type="button" onclick="window.refreshLiveFxRate(false)"
+                                        class="px-2 py-1 rounded-lg bg-white hover:bg-sky-100 border border-sky-300 text-[10px] font-bold text-sky-800 transition-colors">
+                                        오늘 환율
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-sky-200/70">
+                                <span class="text-slate-600">매수 시점 환율 모르셔도 오늘 환율로 자동 환산됩니다</span>
+                                <button id="btnToggleSimFxSim" type="button" onclick="window.toggleSimFxSim()"
+                                    class="shrink-0 font-bold text-sky-700 hover:text-sky-900 underline underline-offset-2">
+                                    환율 변동 시뮬레이션 ▾
+                                </button>
+                            </div>
+
+                            <!-- 펼침 영역: 매수 당시 vs 현재 환율 비교 -->
+                            <div id="simFxSimBox" class="hidden space-y-2.5 pt-2 border-t border-sky-200/80">
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label for="simBuyFxInput" class="block text-[10px] font-bold text-slate-700 mb-0.5">매수 당시 환율 (선택)</label>
+                                        <div class="relative">
+                                            <input id="simBuyFxInput" type="text" inputmode="decimal" value="" placeholder="미입력 시 오늘 환율"
+                                                class="comma-num-input w-full pl-2.5 pr-6 py-1.5 text-xs font-bold bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500 placeholder:text-slate-300">
+                                            <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">원</span>
+                                        </div>
+                                        <div class="flex flex-wrap gap-1 mt-1">
+                                            <button type="button" data-fx="1250" class="sim-buy-fx-chip px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] font-semibold text-slate-600 hover:bg-sky-100">1,250</button>
+                                            <button type="button" data-fx="1350" class="sim-buy-fx-chip px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] font-semibold text-slate-600 hover:bg-sky-100">1,350</button>
+                                            <button type="button" data-fx="1450" class="sim-buy-fx-chip px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] font-semibold text-slate-600 hover:bg-sky-100">1,450</button>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label for="simCurFxInput" class="block text-[10px] font-bold text-slate-700 mb-0.5">현재(비교) 환율</label>
+                                        <div class="relative">
+                                            <input id="simCurFxInput" type="text" inputmode="decimal" value="" placeholder="기준 환율 적용"
+                                                class="comma-num-input w-full pl-2.5 pr-6 py-1.5 text-xs font-bold bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-sky-500 placeholder:text-slate-300">
+                                            <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">원</span>
+                                        </div>
+                                        <div class="flex flex-wrap gap-1 mt-1">
+                                            <button type="button" data-fx="1250" class="sim-cur-fx-chip px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] font-semibold text-slate-600 hover:bg-sky-100">1,250</button>
+                                            <button type="button" data-fx="1400" class="sim-cur-fx-chip px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] font-semibold text-slate-600 hover:bg-sky-100">1,400</button>
+                                            <button type="button" data-fx="1500" class="sim-cur-fx-chip px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] font-semibold text-slate-600 hover:bg-sky-100">1,500</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div id="simFxComparisonCard" class="rounded-lg bg-white border border-sky-200 p-2.5 text-[11px] space-y-1"></div>
                             </div>
                         </div>
                     </div>
@@ -469,6 +535,9 @@
                                 <div id="resYears20" class="text-sm sm:text-base font-extrabold text-sky-400 mt-0.5">2.0년</div>
                             </div>
                         </div>
+
+                        <!-- USD 선택 시 자동 표시: 원화 체감 환산 요약 줄 -->
+                        <div id="resKrwSummaryLine" class="hidden relative z-10 rounded-xl bg-sky-500/15 border border-sky-400/30 px-3.5 py-2 text-[11px] font-semibold text-sky-200 flex flex-wrap items-center justify-between gap-2"></div>
 
                         <!-- 원금 잔존 비중 게이지 -->
                         <div class="relative z-10 space-y-1.5">
@@ -722,6 +791,50 @@
                                 </div>
                             </div>
                         </div>
+
+                        <!-- USD 모드 전용: 기준 환율 원화 환산 & 매도 환율 시뮬레이션 -->
+                        <div id="profitFxPanel" class="hidden rounded-xl bg-sky-50/75 border border-sky-200/90 p-3 space-y-2">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="px-1.5 py-0.5 rounded bg-sky-600 text-white text-[10px] font-extrabold">USD→KRW</span>
+                                    <span class="text-[11px] font-bold text-slate-800">적용 환율</span>
+                                    <span id="profitFxDateBadge" class="text-[10px] font-semibold text-sky-700 bg-white px-1.5 py-0.5 rounded border border-sky-200">1,400원</span>
+                                </div>
+                                <div class="flex items-center gap-1.5">
+                                    <button id="btnRefreshFxProfit" type="button" onclick="window.refreshLiveFxRate(false)"
+                                        class="px-2 py-1 rounded-lg bg-white hover:bg-sky-100 border border-sky-300 text-[10px] font-bold text-sky-800">
+                                        오늘 환율
+                                    </button>
+                                    <button id="btnToggleProfitFxSim" type="button" onclick="window.toggleProfitFxSim()"
+                                        class="px-2 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-[10px] font-bold text-white">
+                                        매도 환율 시뮬 ▾
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="profitFxBarKrwText" class="text-[11px] font-bold text-sky-900"></div>
+
+                            <div id="profitFxSimBox" class="hidden space-y-2 pt-2 border-t border-sky-200/80">
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label for="profitBuyFxInput" class="block text-[10px] font-bold text-slate-700 mb-0.5">매수 당시 환율 (선택)</label>
+                                        <div class="relative">
+                                            <input id="profitBuyFxInput" type="text" inputmode="decimal" value="" placeholder="미입력 시 기준 환율"
+                                                class="comma-num-input w-full pl-2.5 pr-6 py-1.5 text-xs font-bold bg-white border border-sky-200 rounded-lg placeholder:text-slate-300">
+                                            <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">원</span>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label for="profitSellFxInput" class="block text-[10px] font-bold text-slate-700 mb-0.5">목표가 매도 예상 환율</label>
+                                        <div class="relative">
+                                            <input id="profitSellFxInput" type="text" inputmode="decimal" value="" placeholder="기준 환율 적용"
+                                                class="comma-num-input w-full pl-2.5 pr-6 py-1.5 text-xs font-bold bg-white border border-sky-200 rounded-lg placeholder:text-slate-300">
+                                            <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">원</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div id="profitFxComparisonCard" class="rounded-lg bg-white border border-sky-200 p-2.5 text-[11px] space-y-1"></div>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- 카드 3: 분할 익절 시뮬레이터 -->
@@ -773,6 +886,7 @@
                                 </div>
                                 <div class="text-xs text-slate-400">가정 목표 주가 도달 시 예상 수익 금액</div>
                                 <div id="profitNetAmount" class="text-4xl sm:text-5xl font-black text-emerald-400 tracking-tight mt-1">+0원</div>
+                                <div id="profitKrwHint" class="hidden text-xs font-bold text-sky-300 mt-1"></div>
                                 <div id="profitExactAmount" class="text-xs text-slate-400 mt-1">평단가 · 주식 수 · 목표 주가를 입력하세요</div>
                             </div>
 
@@ -1569,8 +1683,8 @@
                 <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2.5">
                     <span class="text-emerald-600 font-black mt-0.5">✓</span>
                     <div>
-                        <strong class="text-emerald-900">외부 네트워크 통신 0건 (Zero-Network)</strong>
-                        <p class="text-emerald-800 mt-0.5">엄격한 CSP(<code class="bg-white/70 px-1 rounded">connect-src 'none'</code>)와 실행기 레벨 네트워크 차단으로 입력하신 원금·손실 데이터가 외부 서버로 전송될 수 없습니다.</p>
+                        <strong class="text-emerald-900">사용자 데이터 전송 0건 (Zero-Upload)</strong>
+                        <p class="text-emerald-800 mt-0.5">입력하신 투자 원금·종목·손익 데이터는 외부 서버로 절대 전송되지 않습니다. 미국주식 원화 환산을 위한 공개 <code class="bg-white/70 px-1 rounded">USD/KRW</code> 환율 API 2곳만 읽기 전용으로 제한 조회합니다.</p>
                     </div>
                 </div>
                 <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex items-start gap-2.5">

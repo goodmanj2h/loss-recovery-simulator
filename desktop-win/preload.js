@@ -10,5 +10,6 @@ contextBridge.exposeInMainWorld('desktopScenarioStore', {
     engineName: 'Windows DPAPI + AES-256-GCM',
     load: () => ipcRenderer.invoke('scenarios:load'),
     save: (jsonStr) => ipcRenderer.invoke('scenarios:save', jsonStr),
-    clear: () => ipcRenderer.invoke('scenarios:clear')
+    clear: () => ipcRenderer.invoke('scenarios:clear'),
+    fetchFx: () => ipcRenderer.invoke('fx:fetch')
 });

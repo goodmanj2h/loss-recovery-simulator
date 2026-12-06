@@ -12,6 +12,7 @@ const { app, BrowserWindow, Menu, ipcMain, session, safeStorage } = require('ele
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const https = require('https');
 
 // 사용자 데이터 저장 경로 (Windows: %APPDATA%\LossRecoverySimulator)
 function getStoragePaths() {
@@ -224,6 +225,55 @@ app.whenReady().then(() => {
     ipcMain.handle('scenarios:clear', () => {
         clearEncryptedScenarios();
         return true;
+    });
+
+    // 공개 읽기 전용 USD -> KRW 환율 1건만 화이트리스트 2개 API에서 조회 (사용자 데이터 전송 없음)
+    ipcMain.handle('fx:fetch', async () => {
+        const fetchJson = (targetUrl, timeoutMs = 6000) => new Promise((resolve, reject) => {
+            const req = https.get(targetUrl, { timeout: timeoutMs }, (res) => {
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                    res.resume();
+                    reject(new Error(`HTTP ${res.statusCode}`));
+                    return;
+                }
+                let raw = '';
+                res.setEncoding('utf8');
+                res.on('data', chunk => { raw += chunk; });
+                res.on('end', () => {
+                    try {
+                        resolve(JSON.parse(raw));
+                    } catch (err) {
+                        reject(err);
+                    }
+                });
+            });
+            req.on('timeout', () => { req.destroy(new Error('timeout')); });
+            req.on('error', reject);
+        });
+
+        const endpoints = [
+            { url: 'https://open.er-api.com/v6/latest/USD', kind: 'er-api' },
+            { url: 'https://api.frankfurter.app/latest?from=USD&to=KRW', kind: 'frankfurter' }
+        ];
+        const todayStr = new Date().toISOString().slice(0, 10);
+
+        for (const ep of endpoints) {
+            try {
+                const json = await fetchJson(ep.url, 6000);
+                const rate = Number(json && json.rates && json.rates.KRW);
+                if (Number.isFinite(rate) && rate >= 800 && rate <= 3000) {
+                    return {
+                        ok: true,
+                        rate: Math.round(rate * 100) / 100,
+                        date: ep.kind === 'frankfurter' && json.date ? String(json.date) : todayStr,
+                        source: ep.kind
+                    };
+                }
+            } catch (_err) {
+                // 다음 백업 엔드포인트 시도
+            }
+        }
+        return { ok: false };
     });
 
     createWindow();
