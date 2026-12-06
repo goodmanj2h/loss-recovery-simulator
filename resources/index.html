@@ -80,6 +80,12 @@
             margin: 0;
         }
 
+        .comma-num-input,
+        input[type="number"],
+        .auto-readable-hint {
+            font-variant-numeric: tabular-nums;
+        }
+
         /* 인쇄/PDF 저장 시 내비게이션 바 숨기기 */
         @media print {
             header.no-print, .no-print {
@@ -541,6 +547,7 @@
                                 </div>
                                 <div class="relative">
                                     <input id="profitShares" type="text" inputmode="decimal" value="" placeholder="예: 600"
+                                        data-readable="shares"
                                         class="comma-num-input w-full pl-3 pr-8 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                                     <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">주</span>
                                 </div>
@@ -554,6 +561,7 @@
                             </div>
                             <div class="relative">
                                 <input id="profitCurPrice" type="text" inputmode="decimal" value="" placeholder="현재가를 입력하면 현재가 대비 필요 상승률도 계산됩니다"
+                                    data-readable="money"
                                     class="comma-num-input w-full pl-3 pr-10 py-2 text-sm font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                                 <span class="profit-unit-suffix absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">원</span>
                             </div>
@@ -574,6 +582,7 @@
                             </div>
                             <div class="relative">
                                 <input id="profitTargetPrice" type="text" inputmode="decimal" value="" placeholder="예: 125,000"
+                                    data-readable="money"
                                     class="comma-num-input w-full pl-3.5 pr-11 py-2.5 text-lg font-black text-emerald-800 bg-white border border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 placeholder:text-emerald-300 placeholder:font-semibold">
                                 <span class="profit-unit-suffix absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-emerald-600">원</span>
                             </div>
@@ -634,10 +643,12 @@
                                         <label for="profitFxRate" class="text-[11px] text-slate-600">적용 환율 (1 USD 당 원화)</label>
                                         <div class="flex items-center gap-1">
                                             <input id="profitFxRate" type="text" inputmode="decimal" value="" placeholder="1,400"
+                                                data-readable="fx" data-readable-target="profitFxRateReadable"
                                                 class="comma-num-input w-20 px-2 py-1 text-right text-xs font-bold bg-white border border-slate-300 rounded-lg placeholder:text-slate-300">
                                             <span class="text-[11px] font-bold text-slate-500">원</span>
                                         </div>
                                     </div>
+                                    <div id="profitFxRateReadable" class="auto-readable-hint hidden text-[11px] font-semibold text-emerald-700 text-right -mt-1"></div>
                                 </div>
                             </div>
                         </div>
@@ -862,6 +873,7 @@
                                 <span id="avgSharesCostReadable" class="text-[11px] font-semibold text-slate-500"></span>
                             </div>
                             <input id="avgShares" type="text" inputmode="decimal" value="" placeholder="예: 200"
+                                data-readable="shares"
                                 class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                         </div>
                         <div>
@@ -870,11 +882,13 @@
                                 <span id="avgCurPriceDiffReadable" class="text-[11px] font-semibold text-rose-600"></span>
                             </div>
                             <input id="avgCurPrice" type="text" inputmode="decimal" value="" placeholder="예: 58,000"
+                                data-readable="money"
                                 class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                         </div>
                         <div>
                             <label for="avgTargetProfit" class="block text-xs font-bold text-slate-700 mb-1">본전 이후 추가 목표 수익률 (%)</label>
                             <input id="avgTargetProfit" type="number" min="0" max="1000" step="1" value="" placeholder="예: 10 (미입력 시 0%)"
+                                data-readable="pct"
                                 class="w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                         </div>
                     </div>
@@ -965,16 +979,19 @@
                         <div>
                             <label for="dcaOldPrice" class="block text-[11px] font-bold text-slate-700 mb-1">기존 평단가</label>
                             <input id="dcaOldPrice" type="text" inputmode="decimal" value="" placeholder="예: 76,907"
+                                data-readable="money"
                                 class="comma-num-input w-full px-2.5 py-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                         </div>
                         <div>
                             <label for="dcaOldShares" class="block text-[11px] font-bold text-slate-700 mb-1">기존 수량 (주)</label>
                             <input id="dcaOldShares" type="text" inputmode="decimal" value="" placeholder="예: 252"
+                                data-readable="shares"
                                 class="comma-num-input w-full px-2.5 py-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                         </div>
                         <div>
                             <label for="dcaCurPrice" class="block text-[11px] font-bold text-slate-700 mb-1">현재 주가</label>
                             <input id="dcaCurPrice" type="text" inputmode="decimal" value="" placeholder="예: 26,100"
+                                data-readable="money"
                                 class="comma-num-input w-full px-2.5 py-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                         </div>
                     </div>
@@ -1012,6 +1029,7 @@
                                 <span id="dcaAddSharesCostReadable" class="text-xs font-extrabold text-indigo-700">비용 0원</span>
                             </div>
                             <input id="dcaAddShares" type="text" inputmode="decimal" value="" placeholder="예: 400"
+                                data-readable="shares"
                                 class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-indigo-50/50 border border-indigo-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-indigo-300 placeholder:font-medium">
                             <div id="dcaSharesCostPreview" class="rounded-xl bg-indigo-50/70 border border-indigo-200/80 px-3 py-2 text-[11px] font-semibold text-indigo-900">
                                 현재 주가 × 추가 매수 수량 비용이 자동 계산됩니다.
@@ -1146,6 +1164,7 @@
                             </div>
                         </div>
                         <input id="roadRate" type="number" min="0" max="300" step="0.5" value="" placeholder="예: 12"
+                            data-readable="rate"
                             class="w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                     </div>
 

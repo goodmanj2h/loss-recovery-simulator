@@ -93,7 +93,7 @@
     }
 
     /**
-     * 원화 금액을 읽기 쉬운 한국어 단위(조/억/만 원)로 변환합니다.
+     * 원화 금액을 읽기 쉬운 한국어 단위(조/억/만 원)로 요약 변환합니다.
      * 예: 125000000 -> "1억 2,500만 원"
      */
     function formatKoreanReadable(amount) {
@@ -103,15 +103,82 @@
             return `${sign}${Math.round(abs).toLocaleString('ko-KR')}원`;
         }
         const totalMan = Math.round(abs / 10000);
-        const eok = Math.floor(totalMan / 10000);
+        const jo = Math.floor(totalMan / 100000000);
+        const eok = Math.floor((totalMan % 100000000) / 10000);
         const man = totalMan % 10000;
-        if (eok > 0 && man > 0) {
-            return `${sign}${eok.toLocaleString('ko-KR')}억 ${man.toLocaleString('ko-KR')}만 원`;
+        const parts = [];
+        if (jo > 0) parts.push(`${jo.toLocaleString('ko-KR')}조`);
+        if (eok > 0) parts.push(`${eok.toLocaleString('ko-KR')}억`);
+        if (man > 0) parts.push(`${man.toLocaleString('ko-KR')}만`);
+        return `${sign}${parts.join(' ')} 원`;
+    }
+
+    /**
+     * 입력 숫자를 반올림·누락 없이 정밀한 한국어 단위(조/억/만/일)로 변환합니다.
+     * 예: 76907 -> "7만 6,907", 125003400 -> "1억 2,500만 3,400", 10000.5 -> "1만 0.5"
+     */
+    function formatExactKoreanNumber(num, maxDecimals = 4) {
+        if (!Number.isFinite(num) || num <= 0) return '';
+        const factor = Math.pow(10, maxDecimals);
+        const rounded = Math.round(num * factor) / factor;
+        const fixedStr = maxDecimals > 0 ? rounded.toFixed(maxDecimals) : String(Math.round(rounded));
+        const [intRaw, fracRaw = ''] = fixedStr.split('.');
+        const fracClean = fracRaw.replace(/0+$/, '');
+        const decSuffix = fracClean ? `.${fracClean}` : '';
+
+        const intVal = Number(intRaw);
+        if (intVal === 0 && decSuffix) {
+            return `0${decSuffix}`;
         }
-        if (eok > 0) {
-            return `${sign}${eok.toLocaleString('ko-KR')}억 원`;
+
+        const jo = Math.floor(intVal / 1000000000000);
+        const eok = Math.floor((intVal % 1000000000000) / 100000000);
+        const man = Math.floor((intVal % 100000000) / 10000);
+        const rem = intVal % 10000;
+
+        const parts = [];
+        if (jo > 0) parts.push(`${jo.toLocaleString('ko-KR')}조`);
+        if (eok > 0) parts.push(`${eok.toLocaleString('ko-KR')}억`);
+        if (man > 0) parts.push(`${man.toLocaleString('ko-KR')}만`);
+        if (rem > 0) {
+            parts.push(`${rem.toLocaleString('ko-KR')}${decSuffix}`);
+        } else if (decSuffix) {
+            parts.push(`0${decSuffix}`);
         }
-        return `${sign}${man.toLocaleString('ko-KR')}만 원`;
+        return parts.join(' ');
+    }
+
+    /** 입력란 유형('money' | 'shares' | 'fx' | 'pct' | 'rate')에 맞춰 실시간 한글 읽기 문자열을 생성합니다. */
+    function formatReadableInputValue(num, kind = 'money', currencyOverride = null) {
+        if (!Number.isFinite(num) || num <= 0) return '';
+        if (kind === 'money') {
+            const curr = currencyOverride || state.currency;
+            const exact = formatExactKoreanNumber(num, 2);
+            if (!exact) return '';
+            if (curr === 'USD') {
+                return /(조|억|만)$/.test(exact) ? `${exact} 달러` : `${exact}달러`;
+            }
+            return /(조|억|만)$/.test(exact) ? `${exact} 원` : `${exact}원`;
+        }
+        if (kind === 'shares') {
+            const exact = formatExactKoreanNumber(num, 4);
+            if (!exact) return '';
+            return /(조|억|만)$/.test(exact) ? `${exact} 주` : `${exact}주`;
+        }
+        if (kind === 'fx') {
+            const krwText = formatReadableInputValue(num, 'money', 'KRW');
+            return krwText ? `1달러 = ${krwText}` : '';
+        }
+        if (kind === 'pct') {
+            const pctText = num.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
+            const multText = Number((1 + num / 100).toFixed(2)).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
+            return `+${pctText}% (본전 대비 ${multText}배)`;
+        }
+        if (kind === 'rate') {
+            const unitLabel = state.roadmapPeriod === 'month' ? '월' : '연';
+            return `${unitLabel} ${num.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}%`;
+        }
+        return formatExactKoreanNumber(num, 4);
     }
 
     /** 현재 선택된 통화(KRW / USD)에 맞춰 금액 문자열을 포맷팅합니다. */
@@ -375,10 +442,16 @@
             elCurVal.value = res.capital > 0 ? formatInputAmount(res.remainingAmount) : '';
         }
 
-        // 읽기 쉬운 금액 보조 표시
-        document.getElementById('capitalReadable').textContent = formatMoney(res.capital);
-        document.getElementById('lossAmountReadable').textContent = formatMoney(res.lostAmount);
-        document.getElementById('currentValueReadable').textContent = formatMoney(res.remainingAmount);
+        // 읽기 쉬운 금액 보조 표시 (만 단위 미만까지 정밀 한글 변환)
+        document.getElementById('capitalReadable').textContent = res.capital > 0
+            ? formatReadableInputValue(res.capital, 'money')
+            : formatMoney(0);
+        document.getElementById('lossAmountReadable').textContent = res.lostAmount > 0
+            ? formatReadableInputValue(res.lostAmount, 'money')
+            : formatMoney(0);
+        document.getElementById('currentValueReadable').textContent = res.remainingAmount > 0
+            ? formatReadableInputValue(res.remainingAmount, 'money')
+            : formatMoney(0);
 
         // 빠른 손실률 칩 하이라이트
         document.querySelectorAll('.quick-loss-chip').forEach(chip => {
@@ -429,6 +502,7 @@
 
         // 3) 실시간 차트 2종 갱신
         renderSimulatorCharts(res);
+        refreshAllReadableHints();
     }
 
     /** 메인 시뮬레이터의 막대 비교 차트 & J-Curve 내 위치 트래커를 렌더링합니다. */
@@ -570,7 +644,9 @@
         const targetProfit = Math.max(0, parseCleanNumber(document.getElementById('avgTargetProfit').value, 0));
 
         // 각 입력란 옆 실시간 읽기 쉬운 보조 표시
-        document.getElementById('avgBuyPriceReadable').textContent = buyPrice > 0 ? formatUnitPrice(buyPrice) : '';
+        document.getElementById('avgBuyPriceReadable').textContent = buyPrice > 0
+            ? formatReadableInputValue(buyPrice, 'money')
+            : '';
         document.getElementById('avgSharesCostReadable').textContent = (buyPrice > 0 && shares > 0)
             ? `총 원금 ${formatMoney(buyPrice * shares)}`
             : '';
@@ -580,8 +656,9 @@
             avgDiffEl.textContent = `평단 대비 ${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%`;
             avgDiffEl.className = `text-[11px] font-semibold ${diffPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
         } else {
-            avgDiffEl.textContent = curPrice > 0 ? formatUnitPrice(curPrice) : '';
+            avgDiffEl.textContent = '';
         }
+        refreshAllReadableHints();
 
         if (buyPrice <= 0 || shares <= 0 || curPrice <= 0) {
             document.getElementById('avgNeedGainPct').textContent = '+0.00%';
@@ -640,9 +717,12 @@
         const rawAddShares = Math.max(0, parseCleanNumber(document.getElementById('dcaAddShares').value, 0));
 
         // 1) 추가 투입 금액 & 추가 매수 수량 실시간 읽기 쉬운 표시 및 상호 비용 연동
-        document.getElementById('dcaAddAmountReadable').textContent = formatMoney(rawAddAmount);
+        document.getElementById('dcaAddAmountReadable').textContent = rawAddAmount > 0
+            ? formatReadableInputValue(rawAddAmount, 'money')
+            : formatMoney(0);
         const sharesBasedCost = curPrice > 0 ? rawAddShares * curPrice : 0;
         document.getElementById('dcaAddSharesCostReadable').textContent = `비용 ${formatMoney(sharesBasedCost)}`;
+        refreshAllReadableHints();
 
         const amountPreviewEl = document.getElementById('dcaAmountPreview');
         if (curPrice > 0 && rawAddAmount > 0) {
@@ -781,16 +861,21 @@
         const inputRate = Math.max(0, parseCleanNumber(document.getElementById('roadRate').value, 0));
         const monthlyAdd = Math.max(0, parseCleanNumber(document.getElementById('roadMonthlyAdd').value, 0));
 
-        document.getElementById('roadInitialReadable').textContent = initial > 0 ? formatMoney(initial) : '';
+        document.getElementById('roadInitialReadable').textContent = initial > 0
+            ? formatReadableInputValue(initial, 'money')
+            : '';
         if (current > 0 && initial > 0) {
             const pct = ((current - initial) / initial) * 100;
-            document.getElementById('roadCurrentReadable').textContent = `${formatMoney(current)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+            document.getElementById('roadCurrentReadable').textContent = `${formatReadableInputValue(current, 'money')} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
         } else {
-            document.getElementById('roadCurrentReadable').textContent = current > 0 ? formatMoney(current) : '';
+            document.getElementById('roadCurrentReadable').textContent = current > 0
+                ? formatReadableInputValue(current, 'money')
+                : '';
         }
         document.getElementById('roadMonthlyAddReadable').textContent = monthlyAdd > 0
-            ? `${formatMoney(monthlyAdd)} (연 ${formatMoney(monthlyAdd * 12)})`
+            ? `${formatReadableInputValue(monthlyAdd, 'money')} (연 ${formatMoney(monthlyAdd * 12)})`
             : '';
+        refreshAllReadableHints();
 
         if (initial <= 0 || current <= 0 || inputRate <= 0) {
             document.getElementById('roadTimeWithAdd').textContent = '입력 대기';
@@ -942,10 +1027,13 @@
         const years = Math.max(1, Math.round(parseCleanNumber(document.getElementById('cmpHorizon').value, 5)));
 
         document.getElementById('cmpHorizonLabel').textContent = `${years}년 후 기준`;
-        document.getElementById('cmpInitialReadable').textContent = initial > 0 ? formatMoney(initial) : '';
+        document.getElementById('cmpInitialReadable').textContent = initial > 0
+            ? formatReadableInputValue(initial, 'money')
+            : '';
         document.getElementById('cmpRemainReadable').textContent = initial > 0
             ? `남은 금액 ${formatMoney(initial * (1 - lossPct / 100))}`
             : '';
+        refreshAllReadableHints();
 
         if (initial <= 0 || lossPct <= 0) {
             document.getElementById('cmpHoldEndVal').textContent = formatMoney(0);
@@ -1449,6 +1537,7 @@
         updateRoadmapCalculator();
         updateCompareCalculator();
         renderScenarioTable();
+        refreshAllReadableHints();
     };
 
     /** STEP 1 여러 종목 평단가 × 수량 합산 요약 문구를 갱신합니다. */
@@ -1500,6 +1589,7 @@
                             <label for="holdingPrice-${h.id}" class="block text-xs font-bold text-slate-700 mb-1">매수 평단가</label>
                             <div class="relative">
                                 <input id="holdingPrice-${h.id}" data-holding-role="price" data-holding-id="${h.id}"
+                                    data-readable="money"
                                     type="text" inputmode="decimal" value="${priceVal}"
                                     class="comma-num-input w-full pl-3 pr-9 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
                                     placeholder="${unitPlaceholder}">
@@ -1510,6 +1600,7 @@
                             <label for="holdingShares-${h.id}" class="block text-xs font-bold text-slate-700 mb-1">보유 주식 수</label>
                             <div class="relative">
                                 <input id="holdingShares-${h.id}" data-holding-role="shares" data-holding-id="${h.id}"
+                                    data-readable="shares"
                                     type="text" inputmode="decimal" value="${shareVal}"
                                     class="comma-num-input w-full pl-3 pr-8 py-2.5 text-sm font-black text-slate-900 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all placeholder:text-slate-300 placeholder:font-semibold"
                                     placeholder="예: 1,000">
@@ -1545,6 +1636,7 @@
                             <label for="holdingPrice-${h.id}" class="block text-[11px] font-bold text-slate-600 mb-0.5">매수 평단가</label>
                             <div class="relative">
                                 <input id="holdingPrice-${h.id}" data-holding-role="price" data-holding-id="${h.id}"
+                                    data-readable="money"
                                     type="text" inputmode="decimal" value="${priceVal}"
                                     class="comma-num-input w-full pl-2.5 pr-8 py-2 text-xs font-black text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-semibold"
                                     placeholder="${unitPlaceholder}">
@@ -1555,6 +1647,7 @@
                             <label for="holdingShares-${h.id}" class="block text-[11px] font-bold text-slate-600 mb-0.5">보유 주식 수</label>
                             <div class="relative">
                                 <input id="holdingShares-${h.id}" data-holding-role="shares" data-holding-id="${h.id}"
+                                    data-readable="shares"
                                     type="text" inputmode="decimal" value="${shareVal}"
                                     class="comma-num-input w-full pl-2.5 pr-7 py-2 text-xs font-black text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:font-semibold"
                                     placeholder="예: 1,000">
@@ -1566,9 +1659,12 @@
             `;
         }).join('');
 
-        // 동적 생성된 모든 입력란에 자동 전체 선택 + 실시간 쉼표 + 계산 리스너 연결
+        // 동적 생성된 모든 입력란에 자동 전체 선택 + 자동 한글 읽기 + 실시간 쉼표 + 계산 리스너 연결
         container.querySelectorAll('input').forEach((el) => {
             bindAutoSelectToInput(el);
+            if (el.dataset.readable) {
+                bindAutoReadableInput(el);
+            }
             const role = el.dataset.holdingRole;
             const id = Number(el.dataset.holdingId);
             const target = state.holdings.find(item => item.id === id);
@@ -1853,7 +1949,9 @@
         const fxRate = fxRaw > 0 ? fxRaw : 1400;
 
         // 1) 입력란 우측 읽기 쉬운 보조 표시
-        document.getElementById('profitBuyPriceReadable').textContent = buyPrice > 0 ? formatUnitPrice(buyPrice) : '';
+        document.getElementById('profitBuyPriceReadable').textContent = buyPrice > 0
+            ? formatReadableInputValue(buyPrice, 'money')
+            : '';
         document.getElementById('profitCostReadable').textContent = (buyPrice > 0 && shares > 0)
             ? `원금 ${formatMoney(buyPrice * shares)}`
             : '';
@@ -1864,7 +1962,7 @@
             curDiffEl.textContent = `평단 대비 ${curPct >= 0 ? '+' : ''}${curPct.toFixed(1)}%`;
             curDiffEl.className = `text-[11px] font-semibold ${curPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
         } else {
-            curDiffEl.textContent = curPrice > 0 ? formatUnitPrice(curPrice) : '';
+            curDiffEl.textContent = '';
         }
 
         const vsCurEl = document.getElementById('profitTargetVsCurReadable');
@@ -1891,6 +1989,7 @@
             if (activeSource !== 'slider') sliderEl.value = 0;
             sliderLabelEl.textContent = '평단가 대비 0%';
         }
+        refreshAllReadableHints();
 
         // 목표 주가별 수익 시나리오 표 갱신 (평단가와 주식 수만 있어도 바로 표가 채워짐)
         renderProfitScenarioTable({ buyPrice, shares, curPrice, taxEnabled, feePct, usTaxEnabled, fxRate, targetPrice });
@@ -2453,8 +2552,73 @@
         });
     }
 
+    /** 단일 input[data-readable] 요소의 실시간 한글 단위 자동 읽기 힌트를 생성·갱신합니다. */
+    function updateReadableHintForInput(inputEl) {
+        if (!inputEl || !inputEl.dataset || !inputEl.dataset.readable) return;
+        const kind = inputEl.dataset.readable;
+        const targetId = inputEl.dataset.readableTarget;
+        let hintEl = targetId ? document.getElementById(targetId) : null;
+
+        if (!hintEl) {
+            const anchor = inputEl.closest('.relative') || inputEl;
+            const nextEl = anchor.nextElementSibling;
+            if (nextEl && nextEl.classList && nextEl.classList.contains('auto-readable-hint')) {
+                hintEl = nextEl;
+            } else {
+                hintEl = document.createElement('div');
+                hintEl.className = 'auto-readable-hint hidden text-[11px] font-semibold text-indigo-600/90 mt-1 px-0.5 text-right leading-4';
+                anchor.insertAdjacentElement('afterend', hintEl);
+            }
+        }
+
+        const rawStr = String(inputEl.value ?? '').trim();
+        if (!rawStr) {
+            hintEl.textContent = '';
+            hintEl.classList.add('hidden');
+            return;
+        }
+
+        const val = parseCleanNumber(rawStr, 0);
+        const text = formatReadableInputValue(val, kind);
+        if (text) {
+            hintEl.textContent = text;
+            hintEl.classList.remove('hidden');
+        } else {
+            hintEl.textContent = '';
+            hintEl.classList.add('hidden');
+        }
+    }
+
+    /** 단일 입력란에 실시간 한글 읽기 힌트 이벤트를 연결합니다 (중복 바인딩 방지). */
+    function bindAutoReadableInput(inputEl) {
+        if (!inputEl || !inputEl.dataset || !inputEl.dataset.readable) return;
+        if (inputEl.dataset.readableBound !== '1') {
+            inputEl.dataset.readableBound = '1';
+            const handler = () => updateReadableHintForInput(inputEl);
+            inputEl.addEventListener('input', handler);
+            inputEl.addEventListener('blur', handler);
+            inputEl.addEventListener('change', handler);
+        }
+        updateReadableHintForInput(inputEl);
+    }
+
+    /** HTML에 선언된 모든 input[data-readable] 요소에 자동 읽기 힌트를 초기화합니다. */
+    function enableAutoReadableInputs() {
+        document.querySelectorAll('input[data-readable]').forEach((inputEl) => {
+            bindAutoReadableInput(inputEl);
+        });
+    }
+
+    /** 현재 DOM에 존재하는 모든 자동 읽기 힌트를 일괄 동기화합니다. */
+    function refreshAllReadableHints() {
+        document.querySelectorAll('input[data-readable]').forEach((inputEl) => {
+            updateReadableHintForInput(inputEl);
+        });
+    }
+
     function bindEvents() {
         enableAutoSelectOnFocus();
+        enableAutoReadableInputs();
 
         // 모든 금액·주가·수량 입력란에 실시간 천 단위 쉼표(,) 자동 포맷 연결
         // (다른 계산 리스너보다 먼저 실행되어 입력 즉시 콤마가 표시됩니다.)
