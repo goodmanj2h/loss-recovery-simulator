@@ -25,13 +25,14 @@
     const LS_LAST_SYNC_KEY = 'lrs_last_sync_meta_v1';
     const TRANSFER_PREFIX = 'LRS1.';
     const KDF_ITERATIONS = 210000;
+    const AUTH_REDIRECT_URL = 'https://goodmanj2h.github.io/loss-recovery-simulator/';
 
     // 금고 암호화 비밀번호는 보안을 위해 디스크에 저장하지 않고 실행 중 메모리에만 유지합니다.
     let unlockedPassphrase = '';
     let autoSyncTimer = null;
     let isSyncBusy = false;
     let currentModalTab = 'cloud';
-    let currentAuthMode = 'otp';
+    let currentAuthMode = 'password';
 
     /** 브라우저/Node 공용 Web Crypto API 반환 */
     function getCryptoObj() {
@@ -404,14 +405,15 @@
         }
     }
 
-    /** 이메일 6자리 OTP 본인인증 코드 발송 (신규 가입 제한 서버일 경우 기존 계정 로그인 전용 OTP로 자동 폴백) */
+    /** 이메일 로그인 링크(매직링크) 발송 (redirect_to 명시로 localhost:3000 리다이렉트 원천 차단) */
     async function sendEmailOtp(email) {
         const cleanEmail = String(email || '').trim();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
             throw new Error('올바른 이메일 주소를 입력하세요.');
         }
+        const redirectQs = `?redirect_to=${encodeURIComponent(AUTH_REDIRECT_URL)}`;
         try {
-            await supabaseFetch('/auth/v1/otp', {
+            await supabaseFetch(`/auth/v1/otp${redirectQs}`, {
                 method: 'POST',
                 body: { email: cleanEmail, create_user: true }
             });
@@ -419,7 +421,7 @@
             const msg = String(err && err.message ? err.message : '').toLowerCase();
             if (msg.includes('signups not allowed') || msg.includes('signup') || msg.includes('disabled')) {
                 try {
-                    await supabaseFetch('/auth/v1/otp', {
+                    await supabaseFetch(`/auth/v1/otp${redirectQs}`, {
                         method: 'POST',
                         body: { email: cleanEmail, create_user: false }
                     });
@@ -475,7 +477,8 @@
         if (!cleanEmail || pass.length < 6) {
             throw new Error('이메일과 6자 이상의 로그인 비밀번호를 입력하세요.');
         }
-        const res = await supabaseFetch('/auth/v1/signup', {
+        const redirectQs = `?redirect_to=${encodeURIComponent(AUTH_REDIRECT_URL)}`;
+        const res = await supabaseFetch(`/auth/v1/signup${redirectQs}`, {
             method: 'POST',
             body: { email: cleanEmail, password: pass }
         });
@@ -483,6 +486,67 @@
             saveStoredSession(res);
         }
         return res;
+    }
+
+    /**
+     * 이메일 매직링크 / 가입 확인 링크 클릭 후 URL 해시(#access_token=...)로 돌아왔을 때
+     * 자동으로 세션을 저장하고 주소창에서 민감 토큰을 즉시 제거합니다.
+     */
+    async function consumeAuthHashFromUrl() {
+        if (typeof window === 'undefined' || !window.location || !window.location.hash) return false;
+        const rawHash = window.location.hash.replace(/^#/, '');
+        if (!rawHash || (!rawHash.includes('access_token=') && !rawHash.includes('error_description='))) {
+            return false;
+        }
+        const params = new URLSearchParams(rawHash);
+        const clearHash = () => {
+            try {
+                if (window.history && typeof window.history.replaceState === 'function') {
+                    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                }
+            } catch (_e) { /* ignore */ }
+        };
+
+        const errDesc = params.get('error_description') || params.get('error');
+        if (errDesc) {
+            clearHash();
+            winRef.openSyncModal('cloud');
+            setModalNotice(`이메일 링크 인증 오류: ${errDesc} (다시 링크를 받거나 이메일·비밀번호로 로그인해 주세요.)`, 'error');
+            return false;
+        }
+
+        const accessToken = params.get('access_token');
+        if (!accessToken) return false;
+
+        const refreshToken = params.get('refresh_token') || '';
+        const expiresIn = Number(params.get('expires_in')) || 3600;
+        clearHash();
+
+        try {
+            const userObj = await supabaseFetch('/auth/v1/user', {
+                method: 'GET',
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`
+                }
+            });
+            saveStoredSession({
+                access_token: accessToken,
+                refresh_token: refreshToken,
+                expires_in: expiresIn,
+                user: {
+                    id: userObj.id,
+                    email: userObj.email || ''
+                }
+            });
+            updateSyncUI();
+            winRef.openSyncModal('cloud');
+            setModalNotice('이메일 본인인증 로그인이 완료되었습니다! 아래 금고 암호화 비밀번호를 입력해 동기화를 시작하세요.', 'success');
+            return true;
+        } catch (err) {
+            winRef.openSyncModal('cloud');
+            setModalNotice(`이메일 링크 로그인 처리 중 오류: ${err.message}`, 'error');
+            return false;
+        }
     }
 
     /** 클라우드 DB에서 본인 암호화 금고 조회 */
@@ -760,13 +824,13 @@
         if (!otpBtn || !pwBtn || !otpBox || !pwBox) return;
 
         if (currentAuthMode === 'otp') {
-            otpBtn.className = 'flex-1 py-1.5 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap';
-            pwBtn.className = 'flex-1 py-1.5 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap';
+            otpBtn.className = 'px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap';
+            pwBtn.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap';
             otpBox.classList.remove('hidden');
             pwBox.classList.add('hidden');
         } else {
-            pwBtn.className = 'flex-1 py-1.5 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap';
-            otpBtn.className = 'flex-1 py-1.5 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap';
+            pwBtn.className = 'px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap';
+            otpBtn.className = 'px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap';
             pwBox.classList.remove('hidden');
             otpBox.classList.add('hidden');
         }
@@ -829,10 +893,10 @@
 
     winRef.handleSendEmailOtp = async function () {
         const email = document.getElementById('syncAuthEmail')?.value || '';
-        setModalNotice('본인인증 6자리 코드를 메일로 발송 중입니다...', 'info');
+        setModalNotice('이메일로 로그인 링크를 발송 중입니다...', 'info');
         try {
             await sendEmailOtp(email);
-            setModalNotice('입력하신 이메일로 6자리 인증 코드가 발송되었습니다. 받은 편지함(또는 스팸함)을 확인하세요.', 'success');
+            setModalNotice('이메일로 로그인 링크가 발송되었습니다! 메일함의 "Sign in" 버튼을 누르면 바로 로그인됩니다.', 'success');
         } catch (err) {
             setModalNotice(err.message, 'error');
         }
@@ -874,7 +938,7 @@
             if (res && res.access_token) {
                 setModalNotice('가입 및 로그인이 완료되었습니다. 금고 암호화 비밀번호를 입력해 동기화하세요.', 'success');
             } else {
-                setModalNotice('이메일 인증 링크 또는 코드가 발송되었습니다. 이메일 확인 후 로그인하세요.', 'success');
+                setModalNotice('가입 인증 메일이 발송되었습니다! 메일의 "Confirm email address" 버튼을 1번 누른 뒤 로그인해 주세요.', 'success');
             }
         } catch (err) {
             setModalNotice(err.message, 'error');
@@ -997,6 +1061,7 @@
 
     // 전역 API 노출
     const CloudSyncAPI = {
+        AUTH_REDIRECT_URL,
         getSupabaseConfig,
         encryptVaultPayload,
         decryptVaultPayload,
@@ -1005,6 +1070,7 @@
         onLocalVaultChanged,
         exportEncryptedTransferCode,
         importEncryptedTransferData,
+        consumeAuthHashFromUrl,
         updateSyncUI
     };
 
@@ -1012,6 +1078,7 @@
         window.CloudSync = CloudSyncAPI;
         document.addEventListener('DOMContentLoaded', () => {
             updateSyncUI();
+            consumeAuthHashFromUrl();
         });
     }
 

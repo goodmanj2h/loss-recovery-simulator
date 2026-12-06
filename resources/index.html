@@ -217,7 +217,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.2</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.3</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -2248,15 +2248,15 @@
                         </div>
                     </div>
 
-                    <!-- 비로그인 상태: 이메일 본인인증 / 비밀번호 로그인 -->
+                    <!-- 비로그인 상태: 이메일+비밀번호 / 간편 메일 링크 로그인 -->
                     <div id="syncCloudLoggedOutBox" class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
-                        <div class="flex items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
                             <h4 class="text-sm font-extrabold text-slate-900">1단계 · 본인인증 로그인</h4>
-                            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 w-44">
-                                <button id="authModeOtpBtn" type="button" onclick="window.switchCloudAuthMode('otp')"
-                                    class="flex-1 py-1 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap">이메일 인증코드</button>
+                            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
                                 <button id="authModePwBtn" type="button" onclick="window.switchCloudAuthMode('password')"
-                                    class="flex-1 py-1 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap">비밀번호</button>
+                                    class="px-2.5 py-1 rounded-md text-[11px] font-extrabold bg-white text-slate-900 shadow-xs whitespace-nowrap">이메일 · 비밀번호</button>
+                                <button id="authModeOtpBtn" type="button" onclick="window.switchCloudAuthMode('otp')"
+                                    class="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 whitespace-nowrap">간편 메일 링크</button>
                             </div>
                         </div>
 
@@ -2266,24 +2266,8 @@
                                 class="w-full px-3 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
                         </div>
 
-                        <!-- 이메일 6자리 OTP 로그인 -->
-                        <div id="authOtpBox" class="space-y-2.5">
-                            <button type="button" onclick="window.handleSendEmailOtp()"
-                                class="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-extrabold text-indigo-800 transition-colors">
-                                이메일로 6자리 인증코드 받기
-                            </button>
-                            <div class="flex flex-col sm:flex-row gap-2">
-                                <input id="syncAuthOtpCode" type="text" inputmode="numeric" maxlength="8" placeholder="메일로 받은 6자리 숫자"
-                                    class="flex-1 px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
-                                <button type="button" onclick="window.handleVerifyEmailOtp()"
-                                    class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-extrabold text-white shadow-sm whitespace-nowrap">
-                                    인증 및 로그인
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- 이메일 + 비밀번호 로그인/가입 -->
-                        <div id="authPasswordBox" class="hidden space-y-2.5">
+                        <!-- 기본 권장: 이메일 + 비밀번호 로그인/가입 (Mac · Windows · iPhone 공용) -->
+                        <div id="authPasswordBox" class="space-y-2.5">
                             <div>
                                 <label for="syncAuthPassword" class="block text-xs font-bold text-slate-700 mb-1">계정 로그인 비밀번호 (6자 이상)</label>
                                 <input id="syncAuthPassword" type="password" placeholder="로그인용 비밀번호"
@@ -2294,6 +2278,28 @@
                                     class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-xs font-extrabold text-white shadow-sm">로그인</button>
                                 <button type="button" onclick="window.handlePasswordSignUp()"
                                     class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 whitespace-nowrap">새 계정 가입</button>
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                처음 이용 시 <strong>새 계정 가입</strong>을 누른 뒤 메일로 오는 <strong>&quot;Confirm email address&quot;</strong> 링크를 1번 누르시면 로그인됩니다. (Mac·iPhone 공용)
+                            </p>
+                        </div>
+
+                        <!-- 간편 메일 링크(매직링크) 로그인 (웹·iPhone Safari용) -->
+                        <div id="authOtpBox" class="hidden space-y-2.5">
+                            <button type="button" onclick="window.handleSendEmailOtp()"
+                                class="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-extrabold text-indigo-800 transition-colors">
+                                이메일로 로그인 링크 받기
+                            </button>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">
+                                메일함의 <strong>&quot;Sign in&quot;</strong> 버튼을 누르면 웹 앱으로 자동 복귀해 로그인됩니다. (인증코드 숫자가 포함된 메일인 경우 아래 입력도 가능)
+                            </p>
+                            <div class="flex flex-col sm:flex-row gap-2">
+                                <input id="syncAuthOtpCode" type="text" inputmode="numeric" maxlength="8" placeholder="(선택) 6자리 인증코드 입력"
+                                    class="flex-1 px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white">
+                                <button type="button" onclick="window.handleVerifyEmailOtp()"
+                                    class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-xs font-extrabold text-white shadow-sm whitespace-nowrap">
+                                    코드 인증
+                                </button>
                             </div>
                         </div>
                     </div>
