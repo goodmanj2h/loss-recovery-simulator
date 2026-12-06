@@ -6,9 +6,9 @@
     <!-- [보안] Zero-Upload 정책: 사용자 입력 데이터 전송 0건 / 공개 USD-KRW 환율 API 2곳만 읽기 전용 화이트리스트 허용 -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src https://open.er-api.com https://api.frankfurter.app https://*.supabase.co; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';">
     <!-- PWA & 모바일 홈 화면 설치 지원 -->
-    <meta name="theme-color" content="#0f172a">
+    <meta name="theme-color" content="#ffffff">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="손실복구">
     <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
@@ -126,10 +126,18 @@
             scrollbar-width: none;
         }
         .safe-top {
-            padding-top: env(safe-area-inset-top);
+            padding-top: env(safe-area-inset-top, 0px) !important;
         }
         .safe-bottom {
-            padding-bottom: env(safe-area-inset-bottom);
+            padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+        }
+        .safe-modal-header {
+            padding-top: calc(env(safe-area-inset-top, 0px) + 0.85rem) !important;
+            padding-bottom: 0.85rem !important;
+        }
+        .safe-modal-footer {
+            padding-top: 0.75rem !important;
+            padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.75rem) !important;
         }
         @media (max-width: 767px) {
             input[type="text"],
@@ -217,7 +225,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.3</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.4</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -1941,7 +1949,7 @@
     <div id="stocksModal" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4">
         <div class="bg-white rounded-none sm:rounded-2xl max-w-5xl w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
             <!-- 모달 헤더 -->
-            <div class="safe-top px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70 shrink-0">
+            <div class="safe-modal-header px-4 sm:px-5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70 shrink-0">
                 <div class="flex items-center gap-2 min-w-0">
                     <button type="button" onclick="window.closeStocksModal()" aria-label="이전 화면으로"
                         class="sm:hidden inline-flex items-center gap-0.5 px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-extrabold text-slate-700 shrink-0 whitespace-nowrap">
@@ -2159,6 +2167,25 @@
                     <div id="stocksListContainer" class="space-y-2.5"></div>
                 </div>
             </div>
+
+            <!-- 하단 고정 빠른 이동 바 (모바일에서 다른 화면·전단계로 즉시 전환) -->
+            <div class="shrink-0 border-t border-slate-200 bg-white/95 px-4 safe-modal-footer flex flex-wrap items-center justify-between gap-2">
+                <button type="button" onclick="window.closeStocksModal()"
+                    class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-extrabold text-slate-700 whitespace-nowrap">
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <path d="M15 18L9 12L15 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>이전 화면</span>
+                </button>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="window.closeStocksModal(); window.switchMainTab('simulator')"
+                        class="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-[11px] font-extrabold text-indigo-700 whitespace-nowrap">손실복구</button>
+                    <button type="button" onclick="window.closeStocksModal(); window.switchMainTab('profit')"
+                        class="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[11px] font-extrabold text-emerald-700 whitespace-nowrap">목표수익</button>
+                    <button type="button" onclick="window.closeStocksModal(); window.switchMainTab('lab')"
+                        class="px-2.5 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 text-[11px] font-extrabold text-sky-700 whitespace-nowrap">실험실</button>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -2168,7 +2195,7 @@
     <div id="syncModal" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-0 sm:p-4">
         <div class="bg-white rounded-none sm:rounded-2xl max-w-xl w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
             <!-- 모달 헤더 -->
-            <div class="safe-top px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
+            <div class="safe-modal-header px-4 sm:px-5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
                 <div class="flex items-center gap-2 min-w-0">
                     <button type="button" onclick="window.closeSyncModal()" aria-label="이전 화면으로"
                         class="sm:hidden inline-flex items-center gap-0.5 px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-extrabold text-slate-700 shrink-0 whitespace-nowrap">
@@ -2340,6 +2367,9 @@
                                 현재 기기로 덮어쓰기
                             </button>
                         </div>
+                        <p class="text-[11px] text-slate-300 bg-slate-800/70 border border-slate-700/80 rounded-xl px-3 py-2 leading-relaxed">
+                            <strong class="text-amber-300">PC ↔ 폰 순서:</strong> 종목이 있는 PC(맥북)에서 먼저 같은 계정·같은 금고 비밀번호로 <strong>[지금 양방향 동기화]</strong>를 누른 뒤, 스마트폰에서 다시 누르면 PC 종목이 그대로 동기화됩니다.
+                        </p>
                     </div>
                 </div>
 
@@ -2376,6 +2406,25 @@
                             </label>
                         </div>
                     </div>
+                </div>
+            </div>
+
+            <!-- 하단 고정 빠른 이동 바 (아이폰 상단 노치와 무관하게 언제든 전단계·메뉴 이동) -->
+            <div class="shrink-0 border-t border-slate-200 bg-white/95 px-4 safe-modal-footer flex flex-wrap items-center justify-between gap-2">
+                <button type="button" onclick="window.closeSyncModal()"
+                    class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-extrabold text-slate-700 whitespace-nowrap">
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none">
+                        <path d="M15 18L9 12L15 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>이전 화면</span>
+                </button>
+                <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="window.closeSyncModal(); window.switchMainTab('simulator')"
+                        class="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-[11px] font-extrabold text-indigo-700 whitespace-nowrap">손실복구</button>
+                    <button type="button" onclick="window.closeSyncModal(); window.switchMainTab('profit')"
+                        class="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[11px] font-extrabold text-emerald-700 whitespace-nowrap">목표수익</button>
+                    <button type="button" onclick="window.closeSyncModal(); window.openStocksModal('manage')"
+                        class="px-2.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-[11px] font-extrabold text-amber-800 whitespace-nowrap">내 종목</button>
                 </div>
             </div>
         </div>

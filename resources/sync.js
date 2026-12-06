@@ -952,10 +952,10 @@
         try {
             const result = await syncNow(pass, { uploadOnly: false });
             if (passInput) passInput.value = '';
-            setModalNotice(
-                `양방향 동기화 완료! 보유 종목 ${result.stockCount}개 · 시나리오 ${result.scenarioCount}건이 클라우드와 안전하게 일치되었습니다.`,
-                'success'
-            );
+            const msg = result.stockCount === 0
+                ? '동기화가 연결되었습니다(현재 종목 0개). 종목이 저장된 PC(맥북)에서도 같은 계정·같은 금고 비밀번호로 [지금 양방향 동기화]를 눌러 올린 뒤, 이 기기에서 다시 누르시면 PC 종목이 그대로 나타납니다!'
+                : `양방향 동기화 완료! 보유 종목 ${result.stockCount}개 · 시나리오 ${result.scenarioCount}건이 클라우드와 안전하게 일치되었습니다.`;
+            setModalNotice(msg, 'success');
         } catch (err) {
             setModalNotice(err.message, 'error');
         }
