@@ -1,13 +1,13 @@
 -- ==============================================================================
 -- 001_create_encrypted_vaults.sql
--- 손실복구 시뮬레이터 v3.0 — Zero-Knowledge 종단간 암호화(E2EE) 클라우드 금고 테이블
+-- 손실복구 시뮬레이터 v3.1 — Zero-Knowledge 종단간 암호화(E2EE) 클라우드 금고 테이블
 --
 -- [핵심 보안 설계]
 -- 1. 서버 데이터베이스에는 사용자 투자 원금·종목명·수량·평단가 등의 평문이 절대 저장되지 않습니다.
 -- 2. 사용자 기기(브라우저/앱) 내부에서 PBKDF2(SHA-256, 210,000회)로 파생한 256비트 키와
 --    AES-256-GCM 암호화 알고리즘으로 암호화한 암호문(ciphertext)과 임의 난수(iv, salt)만 저장합니다.
--- 3. Row Level Security(RLS)를 활성화해 로그인한 본인(auth.uid() = user_id)만 자신의
---    암호화 금고를 읽고 쓰고 삭제할 수 있습니다.
+-- 3. 비로그인(anon) 권한을 회수하고, 로그인한 본인(authenticated + auth.uid() = user_id)만
+--    자신의 암호화 금고를 읽고 쓰고 삭제할 수 있도록 Row Level Security(RLS)를 적용했습니다.
 -- ==============================================================================
 
 -- 1) 사용자별 암호화 금고 테이블 생성
@@ -40,10 +40,11 @@ comment on column public.user_encrypted_vaults.ciphertext is '사용자 금고 �
 comment on column public.user_encrypted_vaults.iv is 'AES-GCM 96-bit 초기화 벡터(Base64)';
 comment on column public.user_encrypted_vaults.salt is 'PBKDF2-HMAC-SHA256 128-bit 솔트(Base64)';
 
--- 3) updated_at 자동 갱신 트리거 함수 생성
+-- 3) updated_at 자동 갱신 트리거 함수 생성 (search_path 고정으로 보안 강화)
 create or replace function public.set_encrypted_vault_updated_at()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
     new.updated_at := now();
@@ -57,7 +58,11 @@ create trigger trg_user_encrypted_vaults_updated_at
     for each row
     execute function public.set_encrypted_vault_updated_at();
 
--- 4) 행 수준 보안(Row Level Security) 활성화 — 본인 외 타인 접근 원천 차단
+-- 4) 최소 권한 부여 (비로그인 anon 접근 차단, 로그인 authenticated만 허용)
+revoke all on table public.user_encrypted_vaults from anon;
+grant select, insert, update, delete on table public.user_encrypted_vaults to authenticated;
+
+-- 5) 행 수준 보안(Row Level Security) 활성화 — 본인 외 타인 접근 원천 차단
 alter table public.user_encrypted_vaults enable row level security;
 
 -- 기존 정책이 있을 경우를 대비한 안전 재생성
@@ -65,23 +70,27 @@ drop policy if exists "본인 암호화 금고만 조회 허용" on public.user_
 create policy "본인 암호화 금고만 조회 허용"
     on public.user_encrypted_vaults
     for select
-    using (auth.uid() = user_id);
+    to authenticated
+    using ((select auth.uid()) = user_id);
 
 drop policy if exists "본인 암호화 금고만 최초 생성 허용" on public.user_encrypted_vaults;
 create policy "본인 암호화 금고만 최초 생성 허용"
     on public.user_encrypted_vaults
     for insert
-    with check (auth.uid() = user_id);
+    to authenticated
+    with check ((select auth.uid()) = user_id);
 
 drop policy if exists "본인 암호화 금고만 수정 허용" on public.user_encrypted_vaults;
 create policy "본인 암호화 금고만 수정 허용"
     on public.user_encrypted_vaults
     for update
-    using (auth.uid() = user_id)
-    with check (auth.uid() = user_id);
+    to authenticated
+    using ((select auth.uid()) = user_id)
+    with check ((select auth.uid()) = user_id);
 
 drop policy if exists "본인 암호화 금고만 삭제 허용" on public.user_encrypted_vaults;
 create policy "본인 암호화 금고만 삭제 허용"
     on public.user_encrypted_vaults
     for delete
-    using (auth.uid() = user_id);
+    to authenticated
+    using ((select auth.uid()) = user_id);

@@ -12,12 +12,12 @@
     'use strict';
 
     /**
-     * 개발자 기본 Supabase 설정 (직접 배포 시 아래 값을 채우거나 모달 내 설정에서 입력 가능)
-     * - anonKey는 RLS가 활성화된 공개 클라이언트 전용 키만 사용하며, service_role 키는 절대 넣지 마세요.
+     * 기본 내장 Supabase 클라우드 동기화 설정 (서울 ap-northeast-2 리전)
+     * - Publishable 공개 키만 사용하며, 모든 민감 데이터는 기기 내에서 PBKDF2 + AES-256-GCM으로 암호화된 후 전송됩니다.
      */
     const DEFAULT_SUPABASE_CONFIG = {
-        url: '',
-        anonKey: ''
+        url: 'https://mzrhakyebffvxvqwuwhf.supabase.co',
+        anonKey: 'sb_publishable_7ZIeXF5YIEhyulBd3gOvOg_Oid8KC2o'
     };
 
     const LS_CFG_KEY = 'lrs_supabase_cfg_v1';
@@ -404,16 +404,32 @@
         }
     }
 
-    /** 이메일 6자리 OTP 본인인증 코드 발송 */
+    /** 이메일 6자리 OTP 본인인증 코드 발송 (신규 가입 제한 서버일 경우 기존 계정 로그인 전용 OTP로 자동 폴백) */
     async function sendEmailOtp(email) {
         const cleanEmail = String(email || '').trim();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
             throw new Error('올바른 이메일 주소를 입력하세요.');
         }
-        await supabaseFetch('/auth/v1/otp', {
-            method: 'POST',
-            body: { email: cleanEmail, create_user: true }
-        });
+        try {
+            await supabaseFetch('/auth/v1/otp', {
+                method: 'POST',
+                body: { email: cleanEmail, create_user: true }
+            });
+        } catch (err) {
+            const msg = String(err && err.message ? err.message : '').toLowerCase();
+            if (msg.includes('signups not allowed') || msg.includes('signup') || msg.includes('disabled')) {
+                try {
+                    await supabaseFetch('/auth/v1/otp', {
+                        method: 'POST',
+                        body: { email: cleanEmail, create_user: false }
+                    });
+                    return;
+                } catch (_fallbackErr) {
+                    throw new Error('등록되지 않은 이메일이거나 서버에서 신규 가입이 비활성화되어 있습니다. 기존 계정 이메일로 로그인하시거나 Supabase Authentication 설정에서 신규 가입 허용(Allow new users to sign up)을 켜 주세요.');
+                }
+            }
+            throw err;
+        }
     }
 
     /** 이메일 6자리 OTP 검증 후 로그인 세션 확보 */
@@ -802,7 +818,7 @@
         if (urlEl) urlEl.value = '';
         if (keyEl) keyEl.value = '';
         updateSyncUI();
-        setModalNotice('Supabase 연결 설정을 초기화했습니다.', 'info');
+        setModalNotice('사용자 지정 설정을 지우고 기본 클라우드 서버 설정으로 복원했습니다.', 'info');
     };
 
     winRef.handleSendEmailOtp = async function () {
