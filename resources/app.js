@@ -1718,6 +1718,34 @@
     // 7. 전역 화면 전환 & 연동 액션 (HTML onclick 및 Swift Cmd+1/2/3 호출용)
     // =========================================================================
 
+    /** 상단 4대 메인 메뉴 카드별 시그니처 컬러 테마 정의 */
+    const MAIN_TAB_THEMES = {
+        simulator: {
+            activeBtn: 'main-tab-btn group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border bg-indigo-600 text-white border-indigo-600 shadow-md transition-all text-left',
+            inactiveBtn: 'main-tab-btn group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border bg-white text-slate-800 border-slate-200/90 hover:border-indigo-300 hover:bg-indigo-50/50 shadow-xs transition-all text-left',
+            activeIcon: 'main-tab-icon-box w-8 h-8 rounded-lg bg-white/20 text-white inline-flex items-center justify-center shrink-0 transition-colors',
+            inactiveIcon: 'main-tab-icon-box w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 inline-flex items-center justify-center shrink-0 transition-colors'
+        },
+        profit: {
+            activeBtn: 'main-tab-btn group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border bg-emerald-600 text-white border-emerald-600 shadow-md transition-all text-left',
+            inactiveBtn: 'main-tab-btn group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border bg-white text-slate-800 border-slate-200/90 hover:border-emerald-300 hover:bg-emerald-50/50 shadow-xs transition-all text-left',
+            activeIcon: 'main-tab-icon-box w-8 h-8 rounded-lg bg-white/20 text-white inline-flex items-center justify-center shrink-0 transition-colors',
+            inactiveIcon: 'main-tab-icon-box w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 inline-flex items-center justify-center shrink-0 transition-colors'
+        },
+        lab: {
+            activeBtn: 'main-tab-btn group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border bg-sky-600 text-white border-sky-600 shadow-md transition-all text-left',
+            inactiveBtn: 'main-tab-btn group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border bg-white text-slate-800 border-slate-200/90 hover:border-sky-300 hover:bg-sky-50/50 shadow-xs transition-all text-left',
+            activeIcon: 'main-tab-icon-box w-8 h-8 rounded-lg bg-white/20 text-white inline-flex items-center justify-center shrink-0 transition-colors',
+            inactiveIcon: 'main-tab-icon-box w-8 h-8 rounded-lg bg-sky-50 text-sky-600 inline-flex items-center justify-center shrink-0 transition-colors'
+        },
+        guide: {
+            activeBtn: 'main-tab-btn group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border bg-amber-600 text-white border-amber-600 shadow-md transition-all text-left',
+            inactiveBtn: 'main-tab-btn group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border bg-white text-slate-800 border-slate-200/90 hover:border-amber-300 hover:bg-amber-50/50 shadow-xs transition-all text-left',
+            activeIcon: 'main-tab-icon-box w-8 h-8 rounded-lg bg-white/20 text-white inline-flex items-center justify-center shrink-0 transition-colors',
+            inactiveIcon: 'main-tab-icon-box w-8 h-8 rounded-lg bg-amber-50 text-amber-600 inline-flex items-center justify-center shrink-0 transition-colors'
+        }
+    };
+
     window.switchMainTab = function (tabName) {
         state.mainTab = tabName;
         const tabs = ['simulator', 'profit', 'lab', 'guide'];
@@ -1727,11 +1755,25 @@
             const panel = document.getElementById(`panel-${t}`);
             if (!btn || !panel) return;
 
-            if (t === tabName) {
-                btn.className = 'main-tab-btn inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-white text-slate-900 shadow-sm transition-all';
+            const theme = MAIN_TAB_THEMES[t] || MAIN_TAB_THEMES.simulator;
+            const iconBox = btn.querySelector('.main-tab-icon-box');
+            const subEl = btn.querySelector('.main-tab-sub');
+            const numEl = btn.querySelector('.main-tab-num');
+            const isActive = t === tabName;
+
+            if (isActive) {
+                btn.className = theme.activeBtn;
+                btn.setAttribute('aria-current', 'page');
+                if (iconBox) iconBox.className = theme.activeIcon;
+                if (subEl) subEl.className = 'main-tab-sub text-[10px] sm:text-[11px] text-white/85 font-medium truncate mt-0.5';
+                if (numEl) numEl.className = 'main-tab-num hidden sm:inline-flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-extrabold bg-white/20 text-white shrink-0';
                 panel.classList.remove('hidden');
             } else {
-                btn.className = 'main-tab-btn inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 transition-all';
+                btn.className = theme.inactiveBtn;
+                btn.removeAttribute('aria-current');
+                if (iconBox) iconBox.className = theme.inactiveIcon;
+                if (subEl) subEl.className = 'main-tab-sub text-[10px] sm:text-[11px] text-slate-500 font-medium truncate mt-0.5';
+                if (numEl) numEl.className = 'main-tab-num hidden sm:inline-flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-extrabold bg-slate-100 text-slate-500 shrink-0';
                 panel.classList.add('hidden');
             }
         });
