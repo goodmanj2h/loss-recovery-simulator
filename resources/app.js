@@ -306,8 +306,10 @@
             }
             newPos++;
         }
-        if (typeof inputEl.setSelectionRange === 'function') {
-            inputEl.setSelectionRange(newPos, newPos);
+        if (document.activeElement === inputEl && typeof inputEl.setSelectionRange === 'function') {
+            try {
+                inputEl.setSelectionRange(newPos, newPos);
+            } catch (_e) { /* iOS/브라우저 커서 설정 미지원 타입 무시 */ }
         }
     }
 
@@ -1457,12 +1459,12 @@
 
     let sessionAutoSaveTimer = null;
 
-    /** 입력 변경 직후 600ms 디바운스로 마지막 작업 스냅샷을 암호화 금고에 자동 저장합니다. */
+    /** 입력 변경 직후 600ms 디바운스로 마지막 작업 스냅샷을 로컬 암호화 금고에 안전하게 자동 저장합니다 (클라우드 동기화 미유발). */
     function scheduleSessionAutoSave() {
         if (!state.vaultLoaded) return;
         if (sessionAutoSaveTimer) clearTimeout(sessionAutoSaveTimer);
         sessionAutoSaveTimer = setTimeout(() => {
-            persistVault(true);
+            persistVault(true, { skipCloudSync: true });
         }, 600);
     }
 
@@ -1638,10 +1640,34 @@
         return buildVaultPayload(true);
     };
 
-    /** 원격 클라우드 또는 암호화 코드/파일에서 병합된 금고 데이터를 앱 상태와 로컬 저장소에 반영 */
-    window.__applySyncedVault = async function (mergedVault) {
+    /** 현재 사용자가 input/textarea/select를 입력 중인지 확인합니다. */
+    function isInputCurrentlyFocused() {
+        const ae = document.activeElement;
+        return Boolean(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT'));
+    }
+
+    /** 원격 클라우드 또는 암호화 코드/파일에서 병합된 금고 데이터를 앱 상태와 로컬 저장소에 반영 (입력 포커스 보호) */
+    window.__applySyncedVault = async function (mergedVault, options = {}) {
         const safeVault = parseVaultData(mergedVault);
-        applyVaultPayload(safeVault);
+        state.stocks = safeVault.stocks;
+        state.scenarios = safeVault.scenarios;
+        if (safeVault.stockSortMode) {
+            state.stockSortMode = safeVault.stockSortMode;
+            const sortSelectEl = document.getElementById('stockSortSelect');
+            if (sortSelectEl) sortSelectEl.value = state.stockSortMode;
+        }
+        state.vaultLoaded = true;
+
+        renderScenarioTable();
+        if (typeof renderStocksUI === 'function') renderStocksUI();
+
+        // 현재 입력 중이 아니고 preserveActiveInputs가 꺼져 있으며 메인 화면이 완전히 비어있는 초기 상태일 때만 lastSession 복원
+        const isScreenBlank = state.capital === 0 && state.lossPct === 0 &&
+            state.holdings.every(h => !h.name && Number(h.unitPrice) === 0 && Number(h.shares) === 0);
+        if (!isInputCurrentlyFocused() && !options.preserveActiveInputs && isScreenBlank && safeVault.lastSession) {
+            applyLastSession(safeVault.lastSession);
+        }
+
         await persistVault(true, { skipCloudSync: true });
     };
 
@@ -4145,9 +4171,18 @@
     // 8. 이벤트 리스너 바인딩 & 초기화
     // =========================================================================
 
-    /** 단일 입력란에 포커스·클릭 시 기존 값을 자동 전체 선택하도록 바인딩합니다. */
+    /** 스마트폰·태블릿 등 터치 우선 기기인지 판별합니다. */
+    function isTouchPrimaryDevice() {
+        try {
+            if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+        } catch (_e) { /* ignore */ }
+        return (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    }
+
+    /** 단일 입력란 클릭·포커스 시 기존 값을 자동 전체 선택해 백스페이스 없이 바로 덮어쓸 수 있게 합니다 (터치 기기에서는 네이티브 커서·키패드 보호를 위해 생략). */
     function bindAutoSelectToInput(inputEl) {
         if (!inputEl || inputEl.dataset.autoSelectBound === '1') return;
+        if (isTouchPrimaryDevice()) return;
         inputEl.dataset.autoSelectBound = '1';
         let justFocused = false;
         inputEl.addEventListener('focus', () => {
@@ -4253,7 +4288,7 @@
         updateSimulatorUI('fxUpdate');
         updateProfitSimulator('fxUpdate');
         renderStocksUI();
-        if (state.vaultLoaded) persistVault(true);
+        if (state.vaultLoaded) persistVault(true, { skipCloudSync: true });
         if (!silent) {
             const badgeEl = document.getElementById('simFxDateBadge');
             if (badgeEl) badgeEl.textContent = `${state.fxDate} 최신`;
@@ -4550,7 +4585,7 @@
             renderHoldingsList();
             updateSharesSummaryOnly();
             updateSimulatorUI('reset');
-            if (state.vaultLoaded) persistVault(true);
+            if (state.vaultLoaded) persistVault(true, { skipCloudSync: true });
         });
 
         // 손실률(%) 직접 입력

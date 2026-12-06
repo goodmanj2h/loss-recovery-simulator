@@ -591,7 +591,7 @@
      * - 원격 금고가 있으면 복호화 후 로컬과 스마트 병합 -> 로컬 적용 -> 재암호화 업로드
      * - 원격 금고가 아직 없으면 현재 로컬 금고를 암호화해 최초 업로드
      */
-    async function syncNow(passphrase, { uploadOnly = false } = {}) {
+    async function syncNow(passphrase, { uploadOnly = false, preserveActiveInputs = false } = {}) {
         if (isSyncBusy) return null;
         isSyncBusy = true;
         updateSyncUI();
@@ -616,7 +616,7 @@
                     finalVault = mergeVaultPayloads(localVault, remotePlain);
                     pulledCount = Array.isArray(remotePlain.stocks) ? remotePlain.stocks.length : 0;
                     if (typeof window.__applySyncedVault === 'function') {
-                        await window.__applySyncedVault(finalVault);
+                        await window.__applySyncedVault(finalVault, { preserveActiveInputs });
                     }
                 }
             }
@@ -640,18 +640,28 @@
         }
     }
 
-    /** 로컬 금고 변경 시 잠금 해제된 로그인 세션이 있으면 1.5초 후 자동 암호화 백업 */
+    /** 로컬 금고 변경 시 잠금 해제된 로그인 세션이 있으면 입력 종료 후 자동 암호화 백업 (입력 중 포커스 보호) */
     function onLocalVaultChanged() {
         const cfg = getSupabaseConfig();
         const sess = getStoredSession();
         if (!cfg || !sess || !unlockedPassphrase) return;
 
-        if (autoSyncTimer) clearTimeout(autoSyncTimer);
-        autoSyncTimer = setTimeout(() => {
-            syncNow(unlockedPassphrase, { uploadOnly: false }).catch((err) => {
-                console.warn('자동 클라우드 동기화 건너뜀:', err && err.message ? err.message : err);
-            });
-        }, 1500);
+        const scheduleDelaySync = (delayMs) => {
+            if (autoSyncTimer) clearTimeout(autoSyncTimer);
+            autoSyncTimer = setTimeout(() => {
+                if (typeof document !== 'undefined' && document.activeElement) {
+                    const tag = document.activeElement.tagName;
+                    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+                        scheduleDelaySync(2000);
+                        return;
+                    }
+                }
+                syncNow(unlockedPassphrase, { uploadOnly: false, preserveActiveInputs: true }).catch((err) => {
+                    console.warn('자동 클라우드 동기화 건너뜀:', err && err.message ? err.message : err);
+                });
+            }, delayMs);
+        };
+        scheduleDelaySync(1500);
     }
 
     /** 즉시 기기 간 암호화 이동: 암호화 코드(LRS1.xxxx) 생성 */
