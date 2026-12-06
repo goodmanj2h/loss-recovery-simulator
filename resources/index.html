@@ -704,8 +704,14 @@
                         </div>
 
                         <div>
-                            <div class="flex items-center justify-between mb-1">
-                                <label for="profitCurPrice" class="text-xs font-bold text-slate-700">현재 주가 <span class="text-[11px] font-normal text-slate-400">(선택 입력)</span></label>
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <div class="flex items-center gap-1.5">
+                                    <label for="profitCurPrice" class="text-xs font-bold text-slate-700">현재 주가 <span class="text-[11px] font-normal text-slate-400">(선택 입력)</span></label>
+                                    <button type="button" onclick="window.openNpayForContext('profit')" title="Npay 증권에서 현재 주가 확인하기"
+                                        class="px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 transition-colors">
+                                        Npay 증권 ↗
+                                    </button>
+                                </div>
                                 <span id="profitCurDiffReadable" class="text-[11px] font-semibold text-slate-500"></span>
                             </div>
                             <div class="relative">
@@ -1077,8 +1083,14 @@
                                 class="comma-num-input w-full px-3.5 py-2.5 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                         </div>
                         <div>
-                            <div class="flex items-center justify-between mb-1">
-                                <label for="avgCurPrice" class="text-xs font-bold text-slate-700">현재 주가</label>
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <div class="flex items-center gap-1.5">
+                                    <label for="avgCurPrice" class="text-xs font-bold text-slate-700">현재 주가</label>
+                                    <button type="button" onclick="window.openNpayForContext('avg')" title="Npay 증권에서 현재 주가 확인하기"
+                                        class="px-1.5 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 transition-colors">
+                                        Npay 증권 ↗
+                                    </button>
+                                </div>
                                 <span id="avgCurPriceDiffReadable" class="text-[11px] font-semibold text-rose-600"></span>
                             </div>
                             <input id="avgCurPrice" type="text" inputmode="decimal" value="" placeholder="예: 58,000"
@@ -1193,7 +1205,13 @@
                                 class="comma-num-input w-full px-2.5 py-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
                         </div>
                         <div>
-                            <label for="dcaCurPrice" class="block text-[11px] font-bold text-slate-700 mb-1">현재 주가</label>
+                            <div class="flex items-center justify-between gap-1 mb-1">
+                                <label for="dcaCurPrice" class="text-[11px] font-bold text-slate-700">현재 주가</label>
+                                <button type="button" onclick="window.openNpayForContext('dca')" title="Npay 증권에서 현재 주가 확인하기"
+                                    class="px-1.5 py-0.2 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 transition-colors">
+                                    Npay ↗
+                                </button>
+                            </div>
                             <input id="dcaCurPrice" type="text" inputmode="decimal" value="" placeholder="예: 26,100"
                                 data-readable="money"
                                 class="comma-num-input w-full px-2.5 py-2 text-xs sm:text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white placeholder:text-slate-300 placeholder:font-medium">
@@ -1842,6 +1860,14 @@
                         </div>
                     </div>
 
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label for="stockTickerInput" class="text-[11px] font-bold text-slate-700">종목코드 / 티커 <span class="text-slate-400 font-normal">(선택 · Npay 증권 바로열기용)</span></label>
+                        </div>
+                        <input id="stockTickerInput" type="text" maxlength="16" placeholder="국내 6자리(예: 000660) 또는 미국 티커(예: MU.O, NVDA)"
+                            class="w-full px-3 py-1.5 text-xs font-bold uppercase bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-300 placeholder:normal-case placeholder:font-normal">
+                    </div>
+
                     <div class="grid grid-cols-2 gap-2.5">
                         <div>
                             <label for="stockBuyPriceInput" class="block text-[11px] font-bold text-slate-700 mb-1">매수 평단가 <span class="text-rose-500">*</span></label>
@@ -1865,7 +1891,13 @@
 
                     <div class="grid grid-cols-2 gap-2.5">
                         <div>
-                            <label for="stockCurPriceInput" class="block text-[11px] font-bold text-slate-700 mb-1">현재 주가 <span class="text-slate-400 font-normal">(선택)</span></label>
+                            <div class="flex items-center justify-between gap-1 mb-1">
+                                <label for="stockCurPriceInput" class="text-[11px] font-bold text-slate-700">현재 주가 <span class="text-slate-400 font-normal">(선택)</span></label>
+                                <button type="button" onclick="window.openNpayForFormStock()" title="Npay 증권에서 현재 주가 확인하기"
+                                    class="px-1.5 py-0.2 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10px] font-extrabold text-emerald-700 transition-colors">
+                                    Npay ↗
+                                </button>
+                            </div>
                             <div class="relative">
                                 <input id="stockCurPriceInput" type="text" inputmode="decimal" value="" placeholder="손실률 자동 계산"
                                     data-readable="money" data-readable-currency="KRW"

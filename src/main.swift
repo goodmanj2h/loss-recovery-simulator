@@ -183,6 +183,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return .cancel
     }
 
+    /// Npay 증권 및 네이버 검색 화이트리스트 도메인인지 검증합니다.
+    private func isAllowedExternalStockURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else {
+            return false
+        }
+        return ["m.stock.naver.com", "finance.naver.com", "search.naver.com"].contains(host)
+    }
+
+    /// target="_blank" 등 새 창 열기 시 화이트리스트 증권 URL만 기본 브라우저로 안전하게 실행합니다.
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url, isAllowedExternalStockURL(url) {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
+    }
+
     // MARK: - JavaScript <-> Swift CryptoKit 암호화 저장소 브리지
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -216,6 +238,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
         case "fetchFx":
             fetchLiveUsdKrwRate()
+
+        case "openExternal":
+            if let urlStr = body["url"] as? String,
+               let url = URL(string: urlStr),
+               isAllowedExternalStockURL(url) {
+                NSWorkspace.shared.open(url)
+            }
 
         default:
             break

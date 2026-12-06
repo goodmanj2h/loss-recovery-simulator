@@ -11,5 +11,6 @@ contextBridge.exposeInMainWorld('desktopScenarioStore', {
     load: () => ipcRenderer.invoke('scenarios:load'),
     save: (jsonStr) => ipcRenderer.invoke('scenarios:save', jsonStr),
     clear: () => ipcRenderer.invoke('scenarios:clear'),
-    fetchFx: () => ipcRenderer.invoke('fx:fetch')
+    fetchFx: () => ipcRenderer.invoke('fx:fetch'),
+    openExternal: (url) => ipcRenderer.invoke('external:open', url)
 });

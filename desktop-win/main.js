@@ -8,11 +8,23 @@
  *    AES-256-GCM 암호화로만 로컬에 저장됩니다.
  */
 
-const { app, BrowserWindow, Menu, ipcMain, session, safeStorage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, safeStorage, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const https = require('https');
+
+const ALLOWED_EXTERNAL_HOSTS = new Set(['m.stock.naver.com', 'finance.naver.com', 'search.naver.com']);
+
+/** Npay 증권 및 네이버 검색 화이트리스트 HTTPS URL인지 검증합니다. */
+function isAllowedStockUrl(rawUrl) {
+    try {
+        const parsed = new URL(String(rawUrl || ''));
+        return parsed.protocol === 'https:' && ALLOWED_EXTERNAL_HOSTS.has(parsed.hostname.toLowerCase());
+    } catch (_err) {
+        return false;
+    }
+}
 
 // 사용자 데이터 저장 경로 (Windows: %APPDATA%\LossRecoverySimulator)
 function getStoragePaths() {
@@ -119,8 +131,13 @@ function createWindow() {
     const indexPath = path.join(__dirname, 'web', 'index.html');
     mainWindow.loadFile(indexPath);
 
-    // [보안] 임의의 외부 페이지 이동 및 새 창 열기를 전면 차단합니다.
-    mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // [보안] 임의의 외부 페이지 이동을 차단하고, 화이트리스트 Npay 증권 URL만 기본 브라우저로 안전하게 엽니다.
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        if (isAllowedStockUrl(url)) {
+            shell.openExternal(url);
+        }
+        return { action: 'deny' };
+    });
     mainWindow.webContents.on('will-navigate', (event, url) => {
         if (!url.startsWith('file://')) {
             event.preventDefault();
@@ -274,6 +291,15 @@ app.whenReady().then(() => {
             }
         }
         return { ok: false };
+    });
+
+    // 화이트리스트 Npay 증권 URL만 OS 기본 브라우저로 안전하게 엽니다.
+    ipcMain.handle('external:open', (_event, rawUrl) => {
+        if (isAllowedStockUrl(rawUrl)) {
+            shell.openExternal(String(rawUrl));
+            return true;
+        }
+        return false;
     });
 
     createWindow();

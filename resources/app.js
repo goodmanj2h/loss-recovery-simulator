@@ -2504,6 +2504,17 @@
     function renderProfitCharts(buyPrice, shares, targetPrice, calc) {
         if (typeof Chart === 'undefined') return;
 
+        // 대기 상태(0값)일 때 Chart.js가 ±1원 범위로 자동 축척하여 '1원, 1원, 0원, -1원'처럼
+        // 중복 눈금을 출력하는 현상을 막기 위해 대기 축 범위를 정리합니다.
+        const idleMin = !calc ? 0 : undefined;
+        const idleSuggestedMax = !calc ? (state.currency === 'USD' ? 10000 : 10000000) : undefined;
+        const formatChartMoneyTick = (v) => {
+            if (state.currency !== 'USD' && !state.privacyMode && Math.abs(v) > 0 && Math.abs(v) < 1) {
+                return '';
+            }
+            return formatMoney(v);
+        };
+
         // 차트 A: 투자 원금 vs 예상 순수익 막대 비교
         const barCanvas = document.getElementById('profitBarChart');
         if (barCanvas) {
@@ -2536,8 +2547,10 @@
                         },
                         scales: {
                             y: {
+                                min: idleMin,
+                                suggestedMax: idleSuggestedMax,
                                 grid: { color: '#f1f5f9' },
-                                ticks: { callback: (v) => formatMoney(v), font: { size: 10 } }
+                                ticks: { callback: formatChartMoneyTick, font: { size: 10 } }
                             },
                             x: { grid: { display: false }, ticks: { font: { size: 11, weight: '700' } } }
                         }
@@ -2546,6 +2559,8 @@
             } else {
                 charts.profitBar.data.datasets[0].data = barVals;
                 charts.profitBar.data.datasets[0].backgroundColor = ['#64748b', gainColor, '#4f46e5'];
+                charts.profitBar.options.scales.y.min = idleMin;
+                charts.profitBar.options.scales.y.suggestedMax = idleSuggestedMax;
                 charts.profitBar.update('none');
             }
         }
@@ -2639,8 +2654,10 @@
                         },
                         scales: {
                             y: {
+                                min: idleMin,
+                                suggestedMax: idleSuggestedMax,
                                 grid: { color: '#f1f5f9' },
-                                ticks: { callback: (v) => formatMoney(v), font: { size: 10 } }
+                                ticks: { callback: formatChartMoneyTick, font: { size: 10 } }
                             },
                             x: { grid: { display: false }, ticks: { font: { size: 10 }, maxTicksLimit: 6 } }
                         }
@@ -2651,6 +2668,8 @@
                 charts.profitLine.data.datasets[0].data = highlightSeries;
                 charts.profitLine.data.datasets[1].data = valSeries;
                 charts.profitLine.data.datasets[2].data = costSeries;
+                charts.profitLine.options.scales.y.min = idleMin;
+                charts.profitLine.options.scales.y.suggestedMax = idleSuggestedMax;
                 charts.profitLine.update('none');
             }
         }
@@ -2852,7 +2871,7 @@
         if (cancelEl) cancelEl.classList.add('hidden');
         if (helperEl) helperEl.classList.add('hidden');
 
-        ['stockNameInput', 'stockBuyPriceInput', 'stockSharesInput', 'stockCurPriceInput', 'stockTargetPriceInput', 'stockMemoInput', 'tradeAddPrice', 'tradeAddShares', 'tradeSellShares'].forEach(id => {
+        ['stockNameInput', 'stockTickerInput', 'stockBuyPriceInput', 'stockSharesInput', 'stockCurPriceInput', 'stockTargetPriceInput', 'stockMemoInput', 'tradeAddPrice', 'tradeAddShares', 'tradeSellShares'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.value = '';
         });
@@ -2863,6 +2882,7 @@
     /** 종목 등록·수정을 제출해 암호화 금고에 저장합니다. */
     window.submitStockForm = function () {
         const name = (document.getElementById('stockNameInput')?.value || '').trim();
+        const ticker = (document.getElementById('stockTickerInput')?.value || '').trim().toUpperCase();
         const buyPrice = Math.max(0, parseCleanNumber(document.getElementById('stockBuyPriceInput')?.value, 0));
         const shares = Math.max(0, parseCleanNumber(document.getElementById('stockSharesInput')?.value, 0));
         const curPrice = Math.max(0, parseCleanNumber(document.getElementById('stockCurPriceInput')?.value, 0));
@@ -2889,6 +2909,7 @@
                 state.stocks[idx] = {
                     ...state.stocks[idx],
                     name,
+                    ticker,
                     currency: state.stockFormCurrency,
                     buyPrice: roundedBuy,
                     shares,
@@ -2903,6 +2924,7 @@
             state.stocks.unshift({
                 id: `stk_${nowTs}_${Math.random().toString(36).slice(2, 6)}`,
                 name,
+                ticker,
                 currency: state.stockFormCurrency,
                 buyPrice: roundedBuy,
                 shares,
@@ -2934,6 +2956,8 @@
         };
 
         document.getElementById('stockNameInput').value = item.name || '';
+        const tickerEl = document.getElementById('stockTickerInput');
+        if (tickerEl) tickerEl.value = item.ticker || '';
         document.getElementById('stockBuyPriceInput').value = fmtP(item.buyPrice);
         document.getElementById('stockSharesInput').value = formatCountOrEmpty(item.shares, 4);
         document.getElementById('stockCurPriceInput').value = fmtP(item.curPrice);
@@ -3077,12 +3101,85 @@
         renderStocksList();
     };
 
+    /** Npay 증권 종목 시세(또는 네이버 검색) URL을 생성합니다. */
+    function buildNpayStockUrl({ ticker = '', name = '', currency = 'KRW' } = {}) {
+        const cleanTicker = String(ticker || '').trim().toUpperCase();
+        const cleanName = String(name || '').trim();
+        if (/^\d{6}$/.test(cleanTicker)) {
+            return `https://m.stock.naver.com/domestic/stock/${cleanTicker}/total`;
+        }
+        if (/^[A-Z0-9-]{1,8}\.[A-Z]{1,3}$/.test(cleanTicker)) {
+            return `https://m.stock.naver.com/worldstock/stock/${cleanTicker}/total`;
+        }
+        if (cleanTicker) {
+            return `https://search.naver.com/search.naver?query=${encodeURIComponent(`${cleanTicker} 주가`)}`;
+        }
+        if (cleanName) {
+            return `https://search.naver.com/search.naver?query=${encodeURIComponent(`${cleanName} 주가`)}`;
+        }
+        return 'https://m.stock.naver.com/';
+    }
+
+    /** Npay 증권 및 네이버 검색 화이트리스트 HTTPS URL인지 검증합니다. */
+    function isAllowedNpayUrl(rawUrl) {
+        try {
+            const parsed = new URL(String(rawUrl || ''));
+            return parsed.protocol === 'https:' &&
+                ['m.stock.naver.com', 'finance.naver.com', 'search.naver.com'].includes(parsed.hostname.toLowerCase());
+        } catch (_err) {
+            return false;
+        }
+    }
+
+    /** 화이트리스트 검증 후 플랫폼별 안전 경로로 Npay 증권 페이지를 엽니다. */
+    function openNpayUrl(url) {
+        if (!isAllowedNpayUrl(url)) return;
+        const macBridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scenarioStore;
+        if (macBridge) {
+            macBridge.postMessage({ action: 'openExternal', url });
+            return;
+        }
+        if (window.desktopScenarioStore && typeof window.desktopScenarioStore.openExternal === 'function') {
+            window.desktopScenarioStore.openExternal(url);
+            return;
+        }
+        window.open(url, '_blank', 'noopener,noreferrer');
+    }
+
+    window.openNpayForStock = function (stockId) {
+        const item = state.stocks.find(s => s.id === stockId);
+        if (!item) return;
+        openNpayUrl(buildNpayStockUrl(item));
+    };
+
+    window.openNpayForFormStock = function () {
+        const ticker = document.getElementById('stockTickerInput')?.value || '';
+        const name = document.getElementById('stockNameInput')?.value || '';
+        openNpayUrl(buildNpayStockUrl({ ticker, name, currency: state.stockFormCurrency }));
+    };
+
+    window.openNpayForContext = function (_ctx) {
+        const activeStock = state.stocks.find(s => s.id === state.activeLoadedStockId);
+        if (activeStock) {
+            openNpayUrl(buildNpayStockUrl(activeStock));
+            return;
+        }
+        const singleNamedHolding = state.holdings.find(h => (h.name || '').trim());
+        if (singleNamedHolding) {
+            openNpayUrl(buildNpayStockUrl({ name: singleNamedHolding.name, currency: state.currency }));
+            return;
+        }
+        openNpayUrl('https://m.stock.naver.com/');
+    };
+
     function getFilteredStocks() {
         const q = (state.stockSearchQuery || '').trim().toLowerCase();
         const filtered = state.stocks.filter(s => {
             if (state.stockFilterCurr !== 'ALL' && s.currency !== state.stockFilterCurr) return false;
             if (!q) return true;
-            return (s.name || '').toLowerCase().includes(q) || (s.memo || '').toLowerCase().includes(q);
+            return (s.name || '').toLowerCase().includes(q) ||
+                (s.ticker || '').toLowerCase().includes(q) ||
+                (s.memo || '').toLowerCase().includes(q);
         });
         return sortStocksList(filtered, state.stockSortMode, getActiveFxRate());
     }
@@ -3253,6 +3350,7 @@
                                 <div class="min-w-0">
                                     <div class="flex flex-wrap items-center gap-1.5">
                                         <span class="text-sm font-extrabold text-slate-900">${escapeHTML(item.name)}</span>
+                                        ${item.ticker ? `<span class="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[10px] font-extrabold">${escapeHTML(item.ticker)}</span>` : ''}
                                         <span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">${curr}</span>
                                         ${curBadge}
                                         ${targetBadge}
@@ -3284,6 +3382,8 @@
                     <div class="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
                         <span class="text-[10px] text-slate-400">최근 수정: ${escapeHTML(item.updatedAt || '-')}</span>
                         <div class="flex flex-wrap gap-1.5">
+                            <button type="button" onclick="window.openNpayForStock('${escapeHTML(item.id)}')" title="Npay 증권에서 실시간 시세 보기"
+                                class="px-2 py-1 rounded-lg bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold transition-colors">Npay ↗</button>
                             <button type="button" onclick="window.loadStockToSimulator('${escapeHTML(item.id)}')"
                                 class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold transition-colors">손실복구 불러오기</button>
                             <button type="button" onclick="window.loadStockToProfit('${escapeHTML(item.id)}')"
