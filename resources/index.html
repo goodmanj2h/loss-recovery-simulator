@@ -100,6 +100,16 @@
             user-select: none;
         }
 
+        /* 보유 종목 카드 드래그 앤 드롭 시각 피드백 */
+        .stock-card-dragging {
+            opacity: 0.45;
+            transform: scale(0.99);
+        }
+        .stock-card-dragover {
+            border-color: #4f46e5 !important;
+            box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.25);
+        }
+
         /* 인쇄/PDF 저장 시 내비게이션 바 숨기기 */
         @media print {
             header.no-print, .no-print {
@@ -1937,8 +1947,19 @@
                             <button id="stockFilter-USD" type="button" onclick="window.setStockFilter('USD')"
                                 class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600">USD</button>
                         </div>
-                        <input id="stockSearchInput" type="text" maxlength="30" placeholder="종목명 · 메모 검색..."
-                            class="flex-1 min-w-[160px] max-w-xs px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        <div class="flex flex-wrap items-center gap-1.5 flex-1 justify-end">
+                            <select id="stockSortSelect" aria-label="종목 정렬 기준" onchange="window.setStockSortMode(this.value)"
+                                class="px-2.5 py-1.5 text-xs font-bold text-slate-700 bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+                                <option value="custom">내 순서 (직접 정렬)</option>
+                                <option value="costDesc">원금 큰 순</option>
+                                <option value="costAsc">원금 작은 순</option>
+                                <option value="nameAsc">종목명 가나다순</option>
+                                <option value="currency">통화별 (KRW → USD)</option>
+                                <option value="recent">최근 수정순</option>
+                            </select>
+                            <input id="stockSearchInput" type="text" maxlength="30" placeholder="종목명 · 메모 검색..."
+                                class="flex-1 min-w-[130px] max-w-[200px] px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        </div>
                     </div>
 
                     <!-- 다중 선택 합산 액션 바 -->

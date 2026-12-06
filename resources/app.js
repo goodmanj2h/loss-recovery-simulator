@@ -37,6 +37,7 @@
         activeLoadedStockId: null,// 물타기·실험실로 불러온 대상 종목 ID
         stockFormCurrency: 'KRW', // 종목 등록 폼 통화 ('KRW' | 'USD')
         stockFilterCurr: 'ALL',   // 종목 목록 통화 필터 ('ALL' | 'KRW' | 'USD')
+        stockSortMode: 'custom',  // 보유 종목 정렬 방식 ('custom' | 'costDesc' | 'costAsc' | 'nameAsc' | 'currency' | 'recent')
         stockSearchQuery: '',     // 종목 검색어
         stockTradeTab: 'add',     // 수정 도우미 탭 ('add' | 'sell')
         stocksReturnContext: 'manage', // 모달 닫기·저장 후 연동 컨텍스트
@@ -1383,10 +1384,11 @@
     /** 기존 v1(배열)과 v2(통합 금고 객체) 데이터를 안전하게 파싱·마이그레이션합니다. */
     function parseVaultData(parsed) {
         if (Array.isArray(parsed)) {
-            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default' };
+            return { scenarios: parsed, stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', stockSortMode: 'custom' };
         }
         if (parsed && typeof parsed === 'object') {
             const savedFx = Number(parsed.fxRate);
+            const validSortModes = ['custom', 'costDesc', 'costAsc', 'nameAsc', 'currency', 'recent'];
             return {
                 scenarios: Array.isArray(parsed.scenarios) ? parsed.scenarios : [],
                 stocks: Array.isArray(parsed.stocks) ? parsed.stocks : [],
@@ -1394,10 +1396,11 @@
                 lastSession: parsed.lastSession && typeof parsed.lastSession === 'object' ? parsed.lastSession : null,
                 fxRate: Number.isFinite(savedFx) && savedFx >= 800 && savedFx <= 3000 ? savedFx : 1400,
                 fxDate: typeof parsed.fxDate === 'string' ? parsed.fxDate : '',
-                fxSource: typeof parsed.fxSource === 'string' ? parsed.fxSource : 'default'
+                fxSource: typeof parsed.fxSource === 'string' ? parsed.fxSource : 'default',
+                stockSortMode: validSortModes.includes(parsed.stockSortMode) ? parsed.stockSortMode : 'custom'
             };
         }
-        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default' };
+        return { scenarios: [], stocks: [], privacyMode: false, lastSession: null, fxRate: 1400, fxDate: '', fxSource: 'default', stockSortMode: 'custom' };
     }
 
     /** 현재 시뮬레이터 + 목표 주가 수익 탭의 입력 스냅샷을 직렬화합니다. */
@@ -1536,8 +1539,11 @@
         state.fxRate = vault.fxRate > 0 ? vault.fxRate : 1400;
         state.fxDate = vault.fxDate || '';
         state.fxSource = vault.fxSource || 'default';
+        state.stockSortMode = vault.stockSortMode || 'custom';
         state.vaultLoaded = true;
 
+        const sortSelectEl = document.getElementById('stockSortSelect');
+        if (sortSelectEl) sortSelectEl.value = state.stockSortMode;
         if (typeof syncPrivacyUI === 'function') syncPrivacyUI();
         if (typeof syncFxPanelsUI === 'function') syncFxPanelsUI();
         if (vault.lastSession) {
@@ -1593,6 +1599,7 @@
             fxRate: state.fxRate,
             fxDate: state.fxDate,
             fxSource: state.fxSource,
+            stockSortMode: state.stockSortMode,
             lastSession: nextSession
         };
         const json = JSON.stringify(vaultObj);
@@ -2872,7 +2879,8 @@
             return;
         }
 
-        const nowLabel = new Date().toLocaleDateString('ko-KR');
+        const nowTs = Date.now();
+        const nowLabel = new Date(nowTs).toLocaleDateString('ko-KR');
         const roundedBuy = state.stockFormCurrency === 'USD' ? Number(buyPrice.toFixed(4)) : Math.round(buyPrice * 100) / 100;
 
         if (state.editingStockId) {
@@ -2887,12 +2895,13 @@
                     curPrice,
                     targetPrice,
                     memo,
-                    updatedAt: nowLabel
+                    updatedAt: nowLabel,
+                    updatedTs: nowTs
                 };
             }
         } else {
             state.stocks.unshift({
-                id: `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                id: `stk_${nowTs}_${Math.random().toString(36).slice(2, 6)}`,
                 name,
                 currency: state.stockFormCurrency,
                 buyPrice: roundedBuy,
@@ -2900,7 +2909,8 @@
                 curPrice,
                 targetPrice,
                 memo,
-                updatedAt: nowLabel
+                updatedAt: nowLabel,
+                updatedTs: nowTs
             });
         }
 
@@ -2957,6 +2967,8 @@
     /** 보유 종목 모달 열기 / 닫기 */
     window.openStocksModal = function (context = 'manage') {
         state.stocksReturnContext = context || 'manage';
+        const sortSelectEl = document.getElementById('stockSortSelect');
+        if (sortSelectEl) sortSelectEl.value = state.stockSortMode || 'custom';
         syncPrivacyUI();
         renderStocksUI();
         document.getElementById('stocksModal')?.classList.remove('hidden');
@@ -2964,6 +2976,92 @@
 
     window.closeStocksModal = function () {
         document.getElementById('stocksModal')?.classList.add('hidden');
+    };
+
+    /** 선택한 정렬 기준에 따라 종목 배열 사본을 정렬합니다. */
+    function sortStocksList(list, sortMode = 'custom', fxRate = 1400) {
+        const arr = [...list];
+        if (sortMode === 'custom') return arr;
+        const safeFx = fxRate > 0 ? fxRate : 1400;
+        const krwCostOf = (s) => (Number(s.buyPrice) || 0) * (Number(s.shares) || 0) * ((s.currency || 'KRW') === 'USD' ? safeFx : 1);
+
+        if (sortMode === 'costDesc') {
+            return arr.sort((a, b) => krwCostOf(b) - krwCostOf(a));
+        }
+        if (sortMode === 'costAsc') {
+            return arr.sort((a, b) => krwCostOf(a) - krwCostOf(b));
+        }
+        if (sortMode === 'nameAsc') {
+            return arr.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ko-KR'));
+        }
+        if (sortMode === 'currency') {
+            return arr.sort((a, b) => {
+                const ca = (a.currency || 'KRW') === 'USD' ? 1 : 0;
+                const cb = (b.currency || 'KRW') === 'USD' ? 1 : 0;
+                if (ca !== cb) return ca - cb;
+                return krwCostOf(b) - krwCostOf(a);
+            });
+        }
+        if (sortMode === 'recent') {
+            return arr.sort((a, b) => (Number(b.updatedTs) || 0) - (Number(a.updatedTs) || 0));
+        }
+        return arr;
+    }
+
+    /** 정렬 기준 드롭다운 변경 */
+    window.setStockSortMode = function (mode) {
+        state.stockSortMode = mode || 'custom';
+        const sortSelectEl = document.getElementById('stockSortSelect');
+        if (sortSelectEl) sortSelectEl.value = state.stockSortMode;
+        renderStocksUI();
+        if (state.vaultLoaded) persistVault(true);
+    };
+
+    /** 위/아래 화살표 버튼으로 종목 순서를 1칸 이동합니다 (직접 정렬 모드로 전환 후 저장). */
+    window.moveStockOrder = function (stockId, direction) {
+        if (!stockId || (direction !== -1 && direction !== 1)) return;
+        const visible = getFilteredStocks();
+        const visIdx = visible.findIndex(s => s.id === stockId);
+        const targetVisIdx = visIdx + direction;
+        if (visIdx < 0 || targetVisIdx < 0 || targetVisIdx >= visible.length) return;
+
+        if (state.stockSortMode !== 'custom') {
+            state.stocks = sortStocksList(state.stocks, state.stockSortMode, getActiveFxRate());
+            state.stockSortMode = 'custom';
+            const sortSelectEl = document.getElementById('stockSortSelect');
+            if (sortSelectEl) sortSelectEl.value = 'custom';
+        }
+
+        const idxA = state.stocks.findIndex(s => s.id === visible[visIdx].id);
+        const idxB = state.stocks.findIndex(s => s.id === visible[targetVisIdx].id);
+        if (idxA < 0 || idxB < 0) return;
+
+        const temp = state.stocks[idxA];
+        state.stocks[idxA] = state.stocks[idxB];
+        state.stocks[idxB] = temp;
+
+        renderStocksUI();
+        if (state.vaultLoaded) persistVault(true);
+    };
+
+    /** 드래그 앤 드롭으로 fromId 종목을 toId 위치로 재배치합니다. */
+    window.reorderStockByDrag = function (fromId, toId) {
+        if (!fromId || !toId || fromId === toId) return;
+        if (state.stockSortMode !== 'custom') {
+            state.stocks = sortStocksList(state.stocks, state.stockSortMode, getActiveFxRate());
+            state.stockSortMode = 'custom';
+            const sortSelectEl = document.getElementById('stockSortSelect');
+            if (sortSelectEl) sortSelectEl.value = 'custom';
+        }
+        const origFrom = state.stocks.findIndex(s => s.id === fromId);
+        const origTo = state.stocks.findIndex(s => s.id === toId);
+        if (origFrom < 0 || origTo < 0 || origFrom === origTo) return;
+
+        const [moved] = state.stocks.splice(origFrom, 1);
+        state.stocks.splice(origTo, 0, moved);
+
+        renderStocksUI();
+        if (state.vaultLoaded) persistVault(true);
     };
 
     /** 통화 필터 및 다중 선택 제어 */
@@ -2981,11 +3079,12 @@
 
     function getFilteredStocks() {
         const q = (state.stockSearchQuery || '').trim().toLowerCase();
-        return state.stocks.filter(s => {
+        const filtered = state.stocks.filter(s => {
             if (state.stockFilterCurr !== 'ALL' && s.currency !== state.stockFilterCurr) return false;
             if (!q) return true;
             return (s.name || '').toLowerCase().includes(q) || (s.memo || '').toLowerCase().includes(q);
         });
+        return sortStocksList(filtered, state.stockSortMode, getActiveFxRate());
     }
 
     window.toggleStockSelection = function (stockId) {
@@ -3116,10 +3215,12 @@
             return;
         }
 
-        container.innerHTML = filtered.map(item => {
+        container.innerHTML = filtered.map((item, idx) => {
             const curr = item.currency || 'KRW';
             const cost = item.buyPrice * item.shares;
             const isChecked = state.selectedStockIds.includes(item.id);
+            const isFirst = idx === 0;
+            const isLast = idx === filtered.length - 1;
             let curBadge = '';
             if (item.curPrice > 0) {
                 const pnlPct = ((item.curPrice - item.buyPrice) / item.buyPrice) * 100;
@@ -3135,27 +3236,45 @@
             }
 
             return `
-                <div class="rounded-2xl border ${isChecked ? 'border-indigo-400 bg-indigo-50/30' : 'border-slate-200 bg-white'} p-3.5 shadow-xs space-y-2.5 transition-colors">
+                <div draggable="true" data-stock-id="${escapeHTML(item.id)}"
+                    class="stock-card-item rounded-2xl border ${isChecked ? 'border-indigo-400 bg-indigo-50/30' : 'border-slate-200 bg-white'} p-3.5 shadow-xs space-y-2.5 transition-all">
                     <div class="flex items-start justify-between gap-2">
-                        <label class="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
-                            <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="window.toggleStockSelection('${escapeHTML(item.id)}')"
-                                class="mt-1 w-4 h-4 accent-indigo-600 rounded cursor-pointer shrink-0">
-                            <div class="min-w-0">
-                                <div class="flex flex-wrap items-center gap-1.5">
-                                    <span class="text-sm font-extrabold text-slate-900">${escapeHTML(item.name)}</span>
-                                    <span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">${curr}</span>
-                                    ${curBadge}
-                                    ${targetBadge}
+                        <div class="flex items-start gap-2 min-w-0 flex-1">
+                            <span title="드래그해 순서 변경" class="mt-1 text-slate-300 hover:text-slate-500 cursor-grab active:cursor-grabbing shrink-0 select-none">
+                                <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                    <circle cx="5" cy="3.5" r="1.2"/><circle cx="11" cy="3.5" r="1.2"/>
+                                    <circle cx="5" cy="8" r="1.2"/><circle cx="11" cy="8" r="1.2"/>
+                                    <circle cx="5" cy="12.5" r="1.2"/><circle cx="11" cy="12.5" r="1.2"/>
+                                </svg>
+                            </span>
+                            <label class="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
+                                <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="window.toggleStockSelection('${escapeHTML(item.id)}')"
+                                    class="mt-1 w-4 h-4 accent-indigo-600 rounded cursor-pointer shrink-0">
+                                <div class="min-w-0">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="text-sm font-extrabold text-slate-900">${escapeHTML(item.name)}</span>
+                                        <span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">${curr}</span>
+                                        ${curBadge}
+                                        ${targetBadge}
+                                    </div>
+                                    <div class="text-xs text-slate-600 mt-0.5">
+                                        원금 <strong class="text-slate-900">${escapeHTML(formatMoney(cost, curr))}</strong>
+                                        <span class="text-slate-400 mx-1">·</span>
+                                        <span>${escapeHTML(formatUnitPrice(item.buyPrice, curr))} × ${escapeHTML(formatSharesText(item.shares, 4))}</span>
+                                    </div>
+                                    ${item.memo ? `<div class="text-[11px] text-slate-400 mt-0.5 truncate">${escapeHTML(item.memo)}</div>` : ''}
                                 </div>
-                                <div class="text-xs text-slate-600 mt-0.5">
-                                    원금 <strong class="text-slate-900">${escapeHTML(formatMoney(cost, curr))}</strong>
-                                    <span class="text-slate-400 mx-1">·</span>
-                                    <span>${escapeHTML(formatUnitPrice(item.buyPrice, curr))} × ${escapeHTML(formatSharesText(item.shares, 4))}</span>
-                                </div>
-                                ${item.memo ? `<div class="text-[11px] text-slate-400 mt-0.5 truncate">${escapeHTML(item.memo)}</div>` : ''}
-                            </div>
-                        </label>
+                            </label>
+                        </div>
                         <div class="flex items-center gap-1 shrink-0">
+                            <button type="button" ${isFirst ? 'disabled' : ''} onclick="window.moveStockOrder('${escapeHTML(item.id)}', -1)" title="위로 이동" aria-label="위로 이동"
+                                class="p-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 disabled:opacity-30 disabled:cursor-not-allowed">
+                                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>
+                            </button>
+                            <button type="button" ${isLast ? 'disabled' : ''} onclick="window.moveStockOrder('${escapeHTML(item.id)}', 1)" title="아래로 이동" aria-label="아래로 이동"
+                                class="p-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 disabled:opacity-30 disabled:cursor-not-allowed">
+                                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                            </button>
                             <button type="button" onclick="window.editStockItem('${escapeHTML(item.id)}')"
                                 class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700">수정</button>
                             <button type="button" onclick="window.deleteStockItem('${escapeHTML(item.id)}')"
@@ -3176,6 +3295,44 @@
                 </div>
             `;
         }).join('');
+
+        // 카드 드래그 앤 드롭 순서 변경 이벤트 연결
+        let draggedStockId = null;
+        container.querySelectorAll('.stock-card-item').forEach((card) => {
+            const id = card.dataset.stockId;
+            card.addEventListener('dragstart', (e) => {
+                draggedStockId = id;
+                card.classList.add('stock-card-dragging');
+                if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', id);
+                }
+            });
+            card.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                if (draggedStockId && draggedStockId !== id) {
+                    card.classList.add('stock-card-dragover');
+                }
+            });
+            card.addEventListener('dragleave', () => {
+                card.classList.remove('stock-card-dragover');
+            });
+            card.addEventListener('drop', (e) => {
+                e.preventDefault();
+                card.classList.remove('stock-card-dragover');
+                const fromId = draggedStockId || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
+                if (fromId && id && fromId !== id) {
+                    window.reorderStockByDrag(fromId, id);
+                }
+            });
+            card.addEventListener('dragend', () => {
+                draggedStockId = null;
+                container.querySelectorAll('.stock-card-item').forEach(el => {
+                    el.classList.remove('stock-card-dragging', 'stock-card-dragover');
+                });
+            });
+        });
     }
 
     /** 메인·목표수익 탭 상단 빠른 선택 칩 바 및 배지 동기화 */
@@ -3195,8 +3352,10 @@
             return;
         }
 
+        const orderedStocks = sortStocksList(state.stocks, state.stockSortMode, getActiveFxRate());
+
         if (simChips) {
-            simChips.innerHTML = state.stocks.map(s => {
+            simChips.innerHTML = orderedStocks.map(s => {
                 const costText = formatMoney(s.buyPrice * s.shares, s.currency);
                 return `<button type="button" onclick="window.loadStockToSimulator('${escapeHTML(s.id)}')"
                     class="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-slate-800 shadow-2xs transition-colors">
@@ -3206,7 +3365,7 @@
         }
 
         if (profitChips) {
-            profitChips.innerHTML = state.stocks.map(s => {
+            profitChips.innerHTML = orderedStocks.map(s => {
                 const tgtText = s.targetPrice > 0 ? ` → ${formatUnitPrice(s.targetPrice, s.currency)}` : '';
                 return `<button type="button" onclick="window.loadStockToProfit('${escapeHTML(s.id)}')"
                     class="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-200 text-[11px] font-bold text-slate-800 shadow-2xs transition-colors">
