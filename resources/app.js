@@ -37,6 +37,7 @@
         activeLoadedStockId: null,// 물타기·실험실로 불러온 대상 종목 ID
         stockFormCurrency: 'KRW', // 종목 등록 폼 통화 ('KRW' | 'USD')
         stockFilterCurr: 'ALL',   // 종목 목록 통화 필터 ('ALL' | 'KRW' | 'USD')
+        quickStockFilter: 'ALL',  // 빠른 선택 바 시장 필터 ('ALL' | 'KRW' | 'USD')
         stockSortMode: 'custom',  // 보유 종목 정렬 방식 ('custom' | 'costDesc' | 'costAsc' | 'nameAsc' | 'currency' | 'recent')
         stockSearchQuery: '',     // 종목 검색어
         stockTradeTab: 'add',     // 수정 도우미 탭 ('add' | 'sell')
@@ -3339,10 +3340,17 @@
     };
 
     /** 보유 종목 모달 열기 / 닫기 */
-    window.openStocksModal = function (context = 'manage') {
+    window.openStocksModal = function (context = 'manage', options = {}) {
         state.stocksReturnContext = context || 'manage';
         const sortSelectEl = document.getElementById('stockSortSelect');
         if (sortSelectEl) sortSelectEl.value = state.stockSortMode || 'custom';
+        if (context === 'simulator' || context === 'profit') {
+            const targetFilter = ['ALL', 'KRW', 'USD'].includes(state.quickStockFilter) ? state.quickStockFilter : 'ALL';
+            if (window.setStockFilter) window.setStockFilter(targetFilter);
+            if (!options.preserveFormCurrency && !state.editingStockId && (targetFilter === 'KRW' || targetFilter === 'USD')) {
+                if (window.setStockFormCurrency) window.setStockFormCurrency(targetFilter);
+            }
+        }
         syncPrivacyUI();
         renderStocksUI();
         document.getElementById('stocksModal')?.classList.remove('hidden');
@@ -3787,7 +3795,14 @@
         });
     }
 
-    /** 메인·목표수익 탭 상단 빠른 선택 칩 바 및 배지 동기화 */
+    /** 빠른 선택 바(손실복구·목표수익 공통) 시장 필터 전환 */
+    window.setQuickStockFilter = function (market) {
+        if (!['ALL', 'KRW', 'USD'].includes(market)) return;
+        state.quickStockFilter = market;
+        renderQuickStockBars();
+    };
+
+    /** 메인·목표수익 탭 상단 빠른 선택 칩 바 및 배지 동기화 (국내주식/미국주식 분리 지원) */
     function renderQuickStockBars() {
         const hBadge = document.getElementById('headerStockCountBadge');
         const mBadge = document.getElementById('stocksModalCountBadge');
@@ -3797,6 +3812,29 @@
         const simChips = document.getElementById('simStockQuickChips');
         const profitChips = document.getElementById('profitStockQuickChips');
 
+        const orderedStocks = sortStocksList(state.stocks, state.stockSortMode, getActiveFxRate());
+        const krwStocks = orderedStocks.filter(s => (s.currency || 'KRW') === 'KRW');
+        const usdStocks = orderedStocks.filter(s => (s.currency || 'KRW') === 'USD');
+        const filter = ['ALL', 'KRW', 'USD'].includes(state.quickStockFilter) ? state.quickStockFilter : 'ALL';
+
+        // 시장 탭 카운트 배지 및 활성 스타일 동기화
+        document.querySelectorAll('.quick-count-all').forEach(el => { el.textContent = String(orderedStocks.length); });
+        document.querySelectorAll('.quick-count-krw').forEach(el => { el.textContent = String(krwStocks.length); });
+        document.querySelectorAll('.quick-count-usd').forEach(el => { el.textContent = String(usdStocks.length); });
+        document.querySelectorAll('.quick-market-tab').forEach(btn => {
+            const isActive = btn.dataset.quickMarket === filter;
+            const isSim = btn.dataset.quickBar === 'sim';
+            if (isSim) {
+                btn.className = isActive
+                    ? 'quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-600 text-white transition-colors whitespace-nowrap'
+                    : 'quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/90 border border-amber-200 text-amber-900 hover:bg-amber-100 transition-colors whitespace-nowrap';
+            } else {
+                btn.className = isActive
+                    ? 'quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-600 text-white transition-colors whitespace-nowrap'
+                    : 'quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/90 border border-emerald-200 text-emerald-900 hover:bg-emerald-100 transition-colors whitespace-nowrap';
+            }
+        });
+
         if (state.stocks.length === 0) {
             const emptyHtml = '<span class="text-[11px] text-slate-500">아직 저장된 종목이 없습니다. 평단가와 보유 주식 수를 입력하고 <strong>+ 종목 추가</strong>를 눌러 두면 다음부터 클릭 한 번으로 불러옵니다.</span>';
             if (simChips) simChips.innerHTML = emptyHtml;
@@ -3804,27 +3842,71 @@
             return;
         }
 
-        const orderedStocks = sortStocksList(state.stocks, state.stockSortMode, getActiveFxRate());
-
-        if (simChips) {
-            simChips.innerHTML = orderedStocks.map(s => {
-                const costText = formatMoney(s.buyPrice * s.shares, s.currency);
-                return `<button type="button" onclick="window.loadStockToSimulator('${escapeHTML(s.id)}')"
-                    class="shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-slate-800 shadow-2xs transition-colors">
-                    ${escapeHTML(s.name)} <span class="text-amber-700 font-semibold">(${escapeHTML(costText)})</span>
-                </button>`;
-            }).join('');
-        }
-
-        if (profitChips) {
-            profitChips.innerHTML = orderedStocks.map(s => {
+        const renderQuickChipRow = (list, mode) => {
+            const chipsHtml = list.map(s => {
+                if (mode === 'sim') {
+                    const costText = formatMoney(s.buyPrice * s.shares, s.currency);
+                    return `<button type="button" onclick="window.loadStockToSimulator('${escapeHTML(s.id)}')"
+                        class="shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 text-[11px] font-bold text-slate-800 shadow-2xs transition-colors">
+                        ${escapeHTML(s.name)} <span class="text-amber-700 font-semibold">(${escapeHTML(costText)})</span>
+                    </button>`;
+                }
                 const tgtText = s.targetPrice > 0 ? ` → ${formatUnitPrice(s.targetPrice, s.currency)}` : '';
                 return `<button type="button" onclick="window.loadStockToProfit('${escapeHTML(s.id)}')"
                     class="shrink-0 whitespace-nowrap px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-200 text-[11px] font-bold text-slate-800 shadow-2xs transition-colors">
                     ${escapeHTML(s.name)} <span class="text-emerald-700 font-semibold">(${escapeHTML(formatUnitPrice(s.buyPrice, s.currency))}${escapeHTML(tgtText)})</span>
                 </button>`;
             }).join('');
-        }
+            return `<div class="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-1.5 pb-0.5 sm:pb-0">${chipsHtml}</div>`;
+        };
+
+        const buildQuickMarketHtml = (mode) => {
+            const isSim = mode === 'sim';
+            const dividerClass = isSim ? 'border-amber-200/70' : 'border-emerald-200/70';
+            const krwLabelClass = isSim ? 'text-amber-900' : 'text-emerald-900';
+            const krwBadgeClass = isSim ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800';
+            const usdLabelClass = 'text-sky-900';
+            const usdBadgeClass = 'bg-sky-100 text-sky-800';
+
+            if (filter === 'KRW') {
+                return krwStocks.length > 0
+                    ? renderQuickChipRow(krwStocks, mode)
+                    : '<div class="text-[11px] text-slate-500 py-0.5">저장된 국내주식이 없습니다. <strong>+ 종목 추가</strong>로 등록해 보세요.</div>';
+            }
+            if (filter === 'USD') {
+                return usdStocks.length > 0
+                    ? renderQuickChipRow(usdStocks, mode)
+                    : '<div class="text-[11px] text-slate-500 py-0.5">저장된 미국주식이 없습니다. <strong>+ 종목 추가</strong>로 등록해 보세요.</div>';
+            }
+
+            const sections = [];
+            if (krwStocks.length > 0) {
+                sections.push(`
+                    <div class="space-y-1">
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-[10px] font-extrabold ${krwLabelClass}">국내주식</span>
+                            <span class="px-1.5 py-0.2 rounded ${krwBadgeClass} text-[10px] font-bold">KRW · ${krwStocks.length}</span>
+                        </div>
+                        ${renderQuickChipRow(krwStocks, mode)}
+                    </div>
+                `);
+            }
+            if (usdStocks.length > 0) {
+                sections.push(`
+                    <div class="space-y-1 ${krwStocks.length > 0 ? `pt-1.5 border-t ${dividerClass}` : ''}">
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-[10px] font-extrabold ${usdLabelClass}">미국주식</span>
+                            <span class="px-1.5 py-0.2 rounded ${usdBadgeClass} text-[10px] font-bold">USD · ${usdStocks.length}</span>
+                        </div>
+                        ${renderQuickChipRow(usdStocks, mode)}
+                    </div>
+                `);
+            }
+            return sections.join('');
+        };
+
+        if (simChips) simChips.innerHTML = buildQuickMarketHtml('sim');
+        if (profitChips) profitChips.innerHTML = buildQuickMarketHtml('profit');
     }
 
     /** 보유 종목 금고 UI 전체(요약 + 리스트 + 빠른 바 + 배지)를 한 번에 갱신합니다. */
@@ -3950,68 +4032,76 @@
     /** 현재 손실복구 또는 목표 주가 화면의 입력값을 보유 종목 금고에 저장할 수 있게 폼으로 엽니다. */
     window.saveCurrentToStock = function (source = 'simulator') {
         window.resetStockForm();
-        window.setStockFormCurrency(state.currency);
+        const targetMarketCurr = (state.quickStockFilter === 'KRW' || state.quickStockFilter === 'USD')
+            ? state.quickStockFilter
+            : state.currency;
+        window.setStockFormCurrency(targetMarketCurr);
+        const canCopyCurrentValues = targetMarketCurr === state.currency;
         const fmtP = (v) => {
             if (!(v > 0)) return '';
-            return state.currency === 'USD'
+            return targetMarketCurr === 'USD'
                 ? Number(v.toFixed(2)).toLocaleString('en-US', { maximumFractionDigits: 2 })
                 : Math.round(v).toLocaleString('ko-KR');
         };
 
         if (source === 'profit') {
-            const buyP = Math.max(0, parseCleanNumber(document.getElementById('profitBuyPrice')?.value, 0));
-            const sh = Math.max(0, parseCleanNumber(document.getElementById('profitShares')?.value, 0));
-            const curP = Math.max(0, parseCleanNumber(document.getElementById('profitCurPrice')?.value, 0));
-            const tgtP = Math.max(0, parseCleanNumber(document.getElementById('profitTargetPrice')?.value, 0));
-            document.getElementById('stockBuyPriceInput').value = fmtP(buyP);
-            document.getElementById('stockSharesInput').value = formatCountOrEmpty(sh, 4);
-            document.getElementById('stockCurPriceInput').value = fmtP(curP);
-            document.getElementById('stockTargetPriceInput').value = fmtP(tgtP);
-            window.openStocksModal('profit');
+            if (canCopyCurrentValues) {
+                const buyP = Math.max(0, parseCleanNumber(document.getElementById('profitBuyPrice')?.value, 0));
+                const sh = Math.max(0, parseCleanNumber(document.getElementById('profitShares')?.value, 0));
+                const curP = Math.max(0, parseCleanNumber(document.getElementById('profitCurPrice')?.value, 0));
+                const tgtP = Math.max(0, parseCleanNumber(document.getElementById('profitTargetPrice')?.value, 0));
+                document.getElementById('stockBuyPriceInput').value = fmtP(buyP);
+                document.getElementById('stockSharesInput').value = formatCountOrEmpty(sh, 4);
+                document.getElementById('stockCurPriceInput').value = fmtP(curP);
+                document.getElementById('stockTargetPriceInput').value = fmtP(tgtP);
+            }
+            window.openStocksModal('profit', { preserveFormCurrency: true });
             document.getElementById('stockNameInput')?.focus();
             return;
         }
 
-        const validRows = state.holdings.filter(h => h.unitPrice > 0 && h.shares > 0);
-        if (validRows.length > 1) {
-            if (confirm(`현재 STEP 1에 입력된 ${validRows.length}개 종목을 내 보유 종목 금고에 한 번에 저장할까요?`)) {
-                const nowLabel = new Date().toLocaleDateString('ko-KR');
-                validRows.forEach((h, idx) => {
-                    const estCur = state.lossPct > 0
-                        ? (state.currency === 'USD'
-                            ? Number((h.unitPrice * (1 - state.lossPct / 100)).toFixed(2))
-                            : Math.round(h.unitPrice * (1 - state.lossPct / 100)))
-                        : 0;
-                    state.stocks.unshift({
-                        id: `stk_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
-                        name: (h.name || '').trim() || `보유종목 ${idx + 1}`,
-                        currency: state.currency,
-                        buyPrice: h.unitPrice,
-                        shares: h.shares,
-                        curPrice: estCur,
-                        targetPrice: 0,
-                        memo: '',
-                        updatedAt: nowLabel
+        if (canCopyCurrentValues) {
+            const validRows = state.holdings.filter(h => h.unitPrice > 0 && h.shares > 0);
+            if (validRows.length > 1) {
+                if (confirm(`현재 STEP 1에 입력된 ${validRows.length}개 종목을 내 보유 종목 금고에 한 번에 저장할까요?`)) {
+                    const nowLabel = new Date().toLocaleDateString('ko-KR');
+                    validRows.forEach((h, idx) => {
+                        const estCur = state.lossPct > 0
+                            ? (state.currency === 'USD'
+                                ? Number((h.unitPrice * (1 - state.lossPct / 100)).toFixed(2))
+                                : Math.round(h.unitPrice * (1 - state.lossPct / 100)))
+                            : 0;
+                        state.stocks.unshift({
+                            id: `stk_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+                            name: (h.name || '').trim() || `보유종목 ${idx + 1}`,
+                            currency: state.currency,
+                            buyPrice: h.unitPrice,
+                            shares: h.shares,
+                            curPrice: estCur,
+                            targetPrice: 0,
+                            memo: '',
+                            updatedAt: nowLabel
+                        });
                     });
-                });
-                persistVault(true);
-                renderStocksUI();
-                window.openStocksModal('simulator');
-                return;
+                    persistVault(true);
+                    renderStocksUI();
+                    window.openStocksModal('simulator', { preserveFormCurrency: true });
+                    return;
+                }
             }
-        }
 
-        if (validRows.length >= 1) {
-            const first = validRows[0];
-            document.getElementById('stockNameInput').value = first.name || '';
-            document.getElementById('stockBuyPriceInput').value = fmtP(first.unitPrice);
-            document.getElementById('stockSharesInput').value = formatCountOrEmpty(first.shares, 4);
-            if (state.lossPct > 0) {
-                const estCur = first.unitPrice * (1 - state.lossPct / 100);
-                document.getElementById('stockCurPriceInput').value = fmtP(estCur);
+            if (validRows.length >= 1) {
+                const first = validRows[0];
+                document.getElementById('stockNameInput').value = first.name || '';
+                document.getElementById('stockBuyPriceInput').value = fmtP(first.unitPrice);
+                document.getElementById('stockSharesInput').value = formatCountOrEmpty(first.shares, 4);
+                if (state.lossPct > 0) {
+                    const estCur = first.unitPrice * (1 - state.lossPct / 100);
+                    document.getElementById('stockCurPriceInput').value = fmtP(estCur);
+                }
             }
         }
-        window.openStocksModal('simulator');
+        window.openStocksModal('simulator', { preserveFormCurrency: true });
         document.getElementById('stockNameInput')?.focus();
     };
 

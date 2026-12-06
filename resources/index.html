@@ -225,7 +225,7 @@
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5">
                             <h1 class="text-sm sm:text-base font-black text-slate-900 tracking-tight leading-tight truncate">손실복구 시뮬레이터</h1>
-                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.7</span>
+                            <span class="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-500 shrink-0 leading-none">v3.8</span>
                         </div>
                         <p class="hidden sm:block text-[11px] text-slate-500 font-medium">원금 손실 · 복구 수익률 · Zero-Knowledge E2EE 보안</p>
                     </div>
@@ -432,7 +432,7 @@
                         </div>
 
                         <!-- 내 보유 종목 빠른 불러오기 & 저장 바 -->
-                        <div id="simStockQuickBar" class="rounded-xl bg-amber-50/70 border border-amber-200/80 px-3 py-2 space-y-1.5">
+                        <div id="simStockQuickBar" class="rounded-xl bg-amber-50/70 border border-amber-200/80 px-3 py-2 space-y-2">
                             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
                                 <span class="text-[11px] font-bold text-amber-900">저장된 보유 종목 빠른 선택</span>
                                 <div class="flex items-center gap-1.5 shrink-0">
@@ -446,7 +446,21 @@
                                     </button>
                                 </div>
                             </div>
-                            <div id="simStockQuickChips" class="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-1.5 pb-0.5 sm:pb-0 text-[11px] text-amber-800"></div>
+                            <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="손실복구 보유 종목 시장 필터">
+                                <button type="button" data-quick-bar="sim" data-quick-market="ALL" onclick="window.setQuickStockFilter('ALL')"
+                                    class="quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-600 text-white transition-colors whitespace-nowrap">
+                                    전체 <span class="quick-count-all">0</span>
+                                </button>
+                                <button type="button" data-quick-bar="sim" data-quick-market="KRW" onclick="window.setQuickStockFilter('KRW')"
+                                    class="quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/90 border border-amber-200 text-amber-900 hover:bg-amber-100 transition-colors whitespace-nowrap">
+                                    국내주식 <span class="quick-count-krw">0</span>
+                                </button>
+                                <button type="button" data-quick-bar="sim" data-quick-market="USD" onclick="window.setQuickStockFilter('USD')"
+                                    class="quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/90 border border-amber-200 text-amber-900 hover:bg-amber-100 transition-colors whitespace-nowrap">
+                                    미국주식 <span class="quick-count-usd">0</span>
+                                </button>
+                            </div>
+                            <div id="simStockQuickChips" class="space-y-2 text-[11px] text-amber-800"></div>
                         </div>
 
                         <!-- 방식 A (기본): 평단가 × 보유 주식 수 자동 계산 (여러 종목 합산 지원) -->
@@ -818,7 +832,7 @@
                         </div>
 
                         <!-- 목표 주가 탭 내 보유 종목 빠른 선택 & 저장 바 -->
-                        <div id="profitStockQuickBar" class="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3 py-2 space-y-1.5">
+                        <div id="profitStockQuickBar" class="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3 py-2 space-y-2">
                             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
                                 <span class="text-[11px] font-bold text-emerald-900">내 종목 바로 불러오기</span>
                                 <div class="flex items-center gap-1.5 shrink-0">
@@ -832,7 +846,21 @@
                                     </button>
                                 </div>
                             </div>
-                            <div id="profitStockQuickChips" class="flex flex-nowrap overflow-x-auto no-scrollbar sm:flex-wrap gap-1.5 pb-0.5 sm:pb-0 text-[11px] text-emerald-800"></div>
+                            <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="목표수익 보유 종목 시장 필터">
+                                <button type="button" data-quick-bar="profit" data-quick-market="ALL" onclick="window.setQuickStockFilter('ALL')"
+                                    class="quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-600 text-white transition-colors whitespace-nowrap">
+                                    전체 <span class="quick-count-all">0</span>
+                                </button>
+                                <button type="button" data-quick-bar="profit" data-quick-market="KRW" onclick="window.setQuickStockFilter('KRW')"
+                                    class="quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/90 border border-emerald-200 text-emerald-900 hover:bg-emerald-100 transition-colors whitespace-nowrap">
+                                    국내주식 <span class="quick-count-krw">0</span>
+                                </button>
+                                <button type="button" data-quick-bar="profit" data-quick-market="USD" onclick="window.setQuickStockFilter('USD')"
+                                    class="quick-market-tab px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/90 border border-emerald-200 text-emerald-900 hover:bg-emerald-100 transition-colors whitespace-nowrap">
+                                    미국주식 <span class="quick-count-usd">0</span>
+                                </button>
+                            </div>
+                            <div id="profitStockQuickChips" class="space-y-2 text-[11px] text-emerald-800"></div>
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2152,9 +2180,9 @@
                             <button id="stockFilter-ALL" type="button" onclick="window.setStockFilter('ALL')"
                                 class="px-2.5 py-1 rounded-md text-xs font-bold bg-white text-slate-900 shadow-xs whitespace-nowrap shrink-0">전체</button>
                             <button id="stockFilter-KRW" type="button" onclick="window.setStockFilter('KRW')"
-                                class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0">KRW</button>
+                                class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0">국내 (KRW)</button>
                             <button id="stockFilter-USD" type="button" onclick="window.setStockFilter('USD')"
-                                class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0">USD</button>
+                                class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0">미국 (USD)</button>
                         </div>
                         <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto sm:flex-1 sm:justify-end">
                             <select id="stockSortSelect" aria-label="종목 정렬 기준" onchange="window.setStockSortMode(this.value)"
